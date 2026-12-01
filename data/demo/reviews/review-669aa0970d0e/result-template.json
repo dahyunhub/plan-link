@@ -1,0 +1,13 @@
+{
+  "review_id": "review-669aa0970d0e",
+  "bundle_sha256": "847f51947176d01956b9d274a264f7f4df56b7d7b6c0b76a231881cf87a180b7",
+  "coverage": "partial",
+  "limitations": [
+    "미검토: 전체 자료를 읽고 수정하세요."
+  ],
+  "reviewed_documents": [],
+  "changes": [],
+  "standards": [],
+  "findings": [],
+  "resolutions": []
+}

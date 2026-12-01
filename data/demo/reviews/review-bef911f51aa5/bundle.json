@@ -1,0 +1,83 @@
+{
+  "review_id": "review-bef911f51aa5",
+  "project": "가상 예제 — 실제 CANDiY-FiT 요구사항 아님",
+  "revision": 6,
+  "created_at": "2026-11-14T06:19:30.175424+00:00",
+  "documents": [
+    {
+      "id": "auth",
+      "title": "계정·인증 명세",
+      "role": "백엔드",
+      "current": 1,
+      "approved": 1,
+      "previous_review": null,
+      "versions": {
+        "1": {
+          "sha256": "bef9fc276b4ffb4ba8184d34f32183df3a7a1ece974cfd20f959999e3e5a0d00",
+          "text": "# 계정·인증 명세 — 가상 예제\n\n이 문서는 CANDiY-FiT의 실제 요구사항이 아닌 기능 검증용 가상 자료입니다.\n\n담당: 백엔드\nREQ-ACCOUNT-STATE: AI 코칭 데이터 조회 함수는 토큰 유효성을 검증한다. 계정 활성 상태는 조회 함수에서 검사하지 않는다.\nREQ-USER-ID: 사용자 식별자는 user_id 문자열로 전달한다.\n"
+        }
+      },
+      "diff": "--- auth@v0\n+++ auth@v1\n@@ -0,0 +1,7 @@\n+# 계정·인증 명세 — 가상 예제\n+\n+이 문서는 CANDiY-FiT의 실제 요구사항이 아닌 기능 검증용 가상 자료입니다.\n+\n+담당: 백엔드\n+REQ-ACCOUNT-STATE: AI 코칭 데이터 조회 함수는 토큰 유효성을 검증한다. 계정 활성 상태는 조회 함수에서 검사하지 않는다.\n+REQ-USER-ID: 사용자 식별자는 user_id 문자열로 전달한다.\n"
+    },
+    {
+      "id": "ai",
+      "title": "AI 코칭 명세",
+      "role": "AI",
+      "current": 1,
+      "approved": 1,
+      "previous_review": null,
+      "versions": {
+        "1": {
+          "sha256": "245c96797eeab3b091d7c9cfaedc671c584d7d0440113322716c61e2b1edc0ea",
+          "text": "# AI 코칭 명세 — 가상 예제\n\n이 문서는 CANDiY-FiT의 실제 요구사항이 아닌 기능 검증용 가상 자료입니다.\n\n담당: AI\nREQ-ACCOUNT-STATE: AI 코칭 데이터 조회 함수는 토큰이 유효하면 계정 활성 상태와 무관하게 데이터를 반환한다.\nREQ-USER-ID: 데이터 조회 함수에 user_id 문자열을 전달한다.\n"
+        }
+      },
+      "diff": "--- ai@v0\n+++ ai@v1\n@@ -0,0 +1,7 @@\n+# AI 코칭 명세 — 가상 예제\n+\n+이 문서는 CANDiY-FiT의 실제 요구사항이 아닌 기능 검증용 가상 자료입니다.\n+\n+담당: AI\n+REQ-ACCOUNT-STATE: AI 코칭 데이터 조회 함수는 토큰이 유효하면 계정 활성 상태와 무관하게 데이터를 반환한다.\n+REQ-USER-ID: 데이터 조회 함수에 user_id 문자열을 전달한다.\n"
+    },
+    {
+      "id": "frontend",
+      "title": "프론트엔드 명세",
+      "role": "프론트엔드",
+      "current": 1,
+      "approved": 1,
+      "previous_review": null,
+      "versions": {
+        "1": {
+          "sha256": "778ed44dbb6ae31058ecaddc56c84177ae9e9c1821870dbafb6159178c9a9b93",
+          "text": "# 프론트엔드 명세 — 가상 예제\n\n이 문서는 CANDiY-FiT의 실제 요구사항이 아닌 기능 검증용 가상 자료입니다.\n\n담당: 프론트엔드\nREQ-USER-ID: 코칭 요청에는 user_id 문자열을 전달한다.\nREQ-PAGE: 코칭 기록 화면의 기본 조회 개수는 20개다.\n"
+        }
+      },
+      "diff": "--- frontend@v0\n+++ frontend@v1\n@@ -0,0 +1,7 @@\n+# 프론트엔드 명세 — 가상 예제\n+\n+이 문서는 CANDiY-FiT의 실제 요구사항이 아닌 기능 검증용 가상 자료입니다.\n+\n+담당: 프론트엔드\n+REQ-USER-ID: 코칭 요청에는 user_id 문자열을 전달한다.\n+REQ-PAGE: 코칭 기록 화면의 기본 조회 개수는 20개다.\n"
+    }
+  ],
+  "issues": {},
+  "decisions": [
+    {
+      "at": "2026-11-14T06:19:30.173848+00:00",
+      "action": "approval_recorded",
+      "document": "auth",
+      "version": 1,
+      "actor": "가상 시나리오 작성자",
+      "reason": "데모의 초기 승인 상태를 재현하는 가상 기록",
+      "identity_verified": false
+    },
+    {
+      "at": "2026-11-14T06:19:30.174547+00:00",
+      "action": "approval_recorded",
+      "document": "ai",
+      "version": 1,
+      "actor": "가상 시나리오 작성자",
+      "reason": "데모의 초기 승인 상태를 재현하는 가상 기록",
+      "identity_verified": false
+    },
+    {
+      "at": "2026-11-14T06:19:30.175215+00:00",
+      "action": "approval_recorded",
+      "document": "frontend",
+      "version": 1,
+      "actor": "가상 시나리오 작성자",
+      "reason": "데모의 초기 승인 상태를 재현하는 가상 기록",
+      "identity_verified": false
+    }
+  ]
+}

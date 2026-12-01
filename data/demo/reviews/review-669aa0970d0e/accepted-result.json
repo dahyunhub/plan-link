@@ -1,0 +1,117 @@
+{
+  "review_id": "review-669aa0970d0e",
+  "bundle_sha256": "847f51947176d01956b9d274a264f7f4df56b7d7b6c0b76a231881cf87a180b7",
+  "coverage": "complete",
+  "limitations": [
+    "가상 문서 3개에 대한 검토입니다. 실제 CANDiY-FiT 요구사항·코드·운영 효과는 검증하지 않았습니다.",
+    "인증 v2는 아직 승인되지 않았습니다. 최신 수정안과 승인 기준 v1을 구분합니다."
+  ],
+  "reviewed_documents": [
+    {
+      "document": "auth",
+      "version": 2,
+      "sha256": "590dfc8d6997bde51afe2185f114a8f0ebb39fd382df467e832695e5fa9d2a31"
+    },
+    {
+      "document": "ai",
+      "version": 1,
+      "sha256": "245c96797eeab3b091d7c9cfaedc671c584d7d0440113322716c61e2b1edc0ea"
+    },
+    {
+      "document": "frontend",
+      "version": 1,
+      "sha256": "778ed44dbb6ae31058ecaddc56c84177ae9e9c1821870dbafb6159178c9a9b93"
+    }
+  ],
+  "changes": [
+    {
+      "text": "인증 v1→v2에서 계정 활성 상태 검사를 추가하고 비활성 계정의 조회를 차단하도록 바뀌었습니다. AI·프론트 문서는 이전 검토와 같습니다.",
+      "evidence": [
+        {
+          "document": "auth",
+          "version": 1,
+          "quote": "계정 활성 상태는 조회 함수에서 검사하지 않는다."
+        },
+        {
+          "document": "auth",
+          "version": 2,
+          "quote": "계정 활성 상태를 추가로 검사하며 비활성 계정은 조회를 차단한다."
+        }
+      ]
+    }
+  ],
+  "standards": [
+    {
+      "text": "가상 초기 승인 기준: AI 데이터 조회는 토큰을 검증하며 계정 활성 상태는 조회 조건에 포함하지 않습니다.",
+      "evidence": [
+        {
+          "document": "auth",
+          "version": 1,
+          "quote": "AI 코칭 데이터 조회 함수는 토큰 유효성을 검증한다. 계정 활성 상태는 조회 함수에서 검사하지 않는다."
+        },
+        {
+          "document": "ai",
+          "version": 1,
+          "quote": "AI 코칭 데이터 조회 함수는 토큰이 유효하면 계정 활성 상태와 무관하게 데이터를 반환한다."
+        }
+      ]
+    },
+    {
+      "text": "요청과 조회 함수에서 user_id 문자열을 사용합니다.",
+      "evidence": [
+        {
+          "document": "auth",
+          "version": 1,
+          "quote": "사용자 식별자는 user_id 문자열로 전달한다."
+        },
+        {
+          "document": "ai",
+          "version": 1,
+          "quote": "데이터 조회 함수에 user_id 문자열을 전달한다."
+        },
+        {
+          "document": "frontend",
+          "version": 1,
+          "quote": "코칭 요청에는 user_id 문자열을 전달한다."
+        }
+      ]
+    },
+    {
+      "text": "코칭 기록 화면의 기본 조회 개수는 20개입니다. 다른 문서의 부재만으로 충돌·누락으로 보지 않습니다.",
+      "evidence": [
+        {
+          "document": "frontend",
+          "version": 1,
+          "quote": "코칭 기록 화면의 기본 조회 개수는 20개다."
+        }
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "key": "account-active-query-policy",
+      "kind": "conflict",
+      "severity": "high",
+      "title": "비활성 계정의 AI 데이터 조회 허용 여부 불일치",
+      "detail": "현재 인증 v2는 비활성 계정의 조회를 차단하지만 AI v1은 유효한 토큰이면 계정 활성 상태와 무관하게 반환한다고 정의합니다. 같은 AI 코칭 조회 함수의 조건이 양립하지 않습니다. 인증 v2는 미승인 수정안이므로 v2를 자동으로 정답으로 확정하지 않습니다.",
+      "action": "백엔드·AI 담당자가 계정 상태 검사 변경을 채택할지 결정하고 승인 기록과 두 문서의 조회 조건을 맞추세요. 채택 전 승인 기준은 v1입니다.",
+      "roles": [
+        "백엔드",
+        "AI"
+      ],
+      "evidence": [
+        {
+          "document": "auth",
+          "version": 2,
+          "quote": "계정 활성 상태를 추가로 검사하며 비활성 계정은 조회를 차단한다."
+        },
+        {
+          "document": "ai",
+          "version": 1,
+          "quote": "AI 코칭 데이터 조회 함수는 토큰이 유효하면 계정 활성 상태와 무관하게 데이터를 반환한다."
+        }
+      ]
+    }
+  ],
+  "resolutions": []
+}

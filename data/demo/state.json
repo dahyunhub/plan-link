@@ -1,0 +1,261 @@
+{
+  "schema": 1,
+  "name": "가상 예제 — 실제 CANDiY-FiT 요구사항 아님",
+  "revision": 13,
+  "documents": {
+    "auth": {
+      "id": "auth",
+      "title": "계정·인증 명세",
+      "role": "백엔드",
+      "active": true,
+      "current": 2,
+      "approved": 2,
+      "versions": {
+        "1": {
+          "path": "documents/auth/v1-bef9fc276b4f.md",
+          "sha256": "bef9fc276b4ffb4ba8184d34f32183df3a7a1ece974cfd20f959999e3e5a0d00",
+          "added_at": "2026-11-14T06:19:30.173439+00:00",
+          "source_name": "auth-v1.md"
+        },
+        "2": {
+          "path": "documents/auth/v2-590dfc8d6997.md",
+          "sha256": "590dfc8d6997bde51afe2185f114a8f0ebb39fd382df467e832695e5fa9d2a31",
+          "added_at": "2026-11-14T06:19:48.500614+00:00",
+          "source_name": "auth-v2.md"
+        }
+      }
+    },
+    "ai": {
+      "id": "ai",
+      "title": "AI 코칭 명세",
+      "role": "AI",
+      "active": true,
+      "current": 2,
+      "approved": 2,
+      "versions": {
+        "1": {
+          "path": "documents/ai/v1-245c96797eea.md",
+          "sha256": "245c96797eeab3b091d7c9cfaedc671c584d7d0440113322716c61e2b1edc0ea",
+          "added_at": "2026-11-14T06:19:30.174265+00:00",
+          "source_name": "ai-v1.md"
+        },
+        "2": {
+          "path": "documents/ai/v2-7634d981a180.md",
+          "sha256": "7634d981a180c63be23f424b6fc953c53094996f32753ebeca63ecfa85deae20",
+          "added_at": "2026-11-14T06:20:08.811978+00:00",
+          "source_name": "ai-v2.md"
+        }
+      }
+    },
+    "frontend": {
+      "id": "frontend",
+      "title": "프론트엔드 명세",
+      "role": "프론트엔드",
+      "active": true,
+      "current": 1,
+      "approved": 1,
+      "versions": {
+        "1": {
+          "path": "documents/frontend/v1-778ed44dbb6a.md",
+          "sha256": "778ed44dbb6ae31058ecaddc56c84177ae9e9c1821870dbafb6159178c9a9b93",
+          "added_at": "2026-11-14T06:19:30.174967+00:00",
+          "source_name": "frontend-v1.md"
+        }
+      }
+    }
+  },
+  "issues": {
+    "ISSUE-0001": {
+      "id": "ISSUE-0001",
+      "status": "resolved",
+      "history": [
+        {
+          "at": "2026-11-14T06:20:08.810430+00:00",
+          "review": "review-669aa0970d0e",
+          "action": "observed",
+          "evidence": [
+            {
+              "document": "auth",
+              "version": 2,
+              "quote": "계정 활성 상태를 추가로 검사하며 비활성 계정은 조회를 차단한다."
+            },
+            {
+              "document": "ai",
+              "version": 1,
+              "quote": "AI 코칭 데이터 조회 함수는 토큰이 유효하면 계정 활성 상태와 무관하게 데이터를 반환한다."
+            }
+          ],
+          "status": "open"
+        },
+        {
+          "at": "2026-11-14T07:27:48.862375+00:00",
+          "review": "review-128b2a511919",
+          "action": "resolved",
+          "issue_id": "ISSUE-0001",
+          "reason": "인증 v2와 수정된 AI 코칭 v2가 비활성 계정 조회 차단으로 일치합니다. 두 v2에 대한 가상 승인 기록도 제공돼 승인 기준과 현재 문서가 일치합니다. 실제 코드 구현 완료를 뜻하지 않습니다.",
+          "evidence": [
+            {
+              "document": "auth",
+              "version": 2,
+              "quote": "계정 활성 상태를 추가로 검사하며 비활성 계정은 조회를 차단한다."
+            },
+            {
+              "document": "ai",
+              "version": 2,
+              "quote": "비활성 계정은 조회를 차단하며 AI는 데이터 조회 거절을 사용자에게 안내한다."
+            }
+          ]
+        }
+      ],
+      "key": "account-active-query-policy",
+      "title": "비활성 계정의 AI 데이터 조회 허용 여부 불일치",
+      "detail": "현재 인증 v2는 비활성 계정의 조회를 차단하지만 AI v1은 유효한 토큰이면 계정 활성 상태와 무관하게 반환한다고 정의합니다. 같은 AI 코칭 조회 함수의 조건이 양립하지 않습니다. 인증 v2는 미승인 수정안이므로 v2를 자동으로 정답으로 확정하지 않습니다.",
+      "action": "백엔드·AI 담당자가 계정 상태 검사 변경을 채택할지 결정하고 승인 기록과 두 문서의 조회 조건을 맞추세요. 채택 전 승인 기준은 v1입니다.",
+      "kind": "conflict",
+      "severity": "high",
+      "roles": [
+        "백엔드",
+        "AI"
+      ],
+      "evidence": [
+        {
+          "document": "auth",
+          "version": 2,
+          "quote": "계정 활성 상태를 추가로 검사하며 비활성 계정은 조회를 차단한다."
+        },
+        {
+          "document": "ai",
+          "version": 1,
+          "quote": "AI 코칭 데이터 조회 함수는 토큰이 유효하면 계정 활성 상태와 무관하게 데이터를 반환한다."
+        }
+      ],
+      "evidence_hashes": {
+        "auth": "590dfc8d6997bde51afe2185f114a8f0ebb39fd382df467e832695e5fa9d2a31",
+        "ai": "245c96797eeab3b091d7c9cfaedc671c584d7d0440113322716c61e2b1edc0ea"
+      },
+      "last_review": "review-128b2a511919",
+      "needs_recheck": false
+    }
+  },
+  "events": [
+    {
+      "at": "2026-11-14T06:19:30.173495+00:00",
+      "action": "document_added",
+      "document": "auth",
+      "version": 1
+    },
+    {
+      "at": "2026-11-14T06:19:30.173848+00:00",
+      "action": "approval_recorded",
+      "document": "auth",
+      "version": 1,
+      "actor": "가상 시나리오 작성자",
+      "reason": "데모의 초기 승인 상태를 재현하는 가상 기록",
+      "identity_verified": false
+    },
+    {
+      "at": "2026-11-14T06:19:30.174270+00:00",
+      "action": "document_added",
+      "document": "ai",
+      "version": 1
+    },
+    {
+      "at": "2026-11-14T06:19:30.174547+00:00",
+      "action": "approval_recorded",
+      "document": "ai",
+      "version": 1,
+      "actor": "가상 시나리오 작성자",
+      "reason": "데모의 초기 승인 상태를 재현하는 가상 기록",
+      "identity_verified": false
+    },
+    {
+      "at": "2026-11-14T06:19:30.174970+00:00",
+      "action": "document_added",
+      "document": "frontend",
+      "version": 1
+    },
+    {
+      "at": "2026-11-14T06:19:30.175215+00:00",
+      "action": "approval_recorded",
+      "document": "frontend",
+      "version": 1,
+      "actor": "가상 시나리오 작성자",
+      "reason": "데모의 초기 승인 상태를 재현하는 가상 기록",
+      "identity_verified": false
+    },
+    {
+      "at": "2026-11-14T06:19:48.499465+00:00",
+      "action": "review_applied",
+      "review": "review-bef911f51aa5",
+      "coverage": "complete"
+    },
+    {
+      "at": "2026-11-14T06:19:48.500620+00:00",
+      "action": "document_added",
+      "document": "auth",
+      "version": 2
+    },
+    {
+      "at": "2026-11-14T06:20:08.810484+00:00",
+      "action": "review_applied",
+      "review": "review-669aa0970d0e",
+      "coverage": "complete"
+    },
+    {
+      "at": "2026-11-14T06:20:08.811982+00:00",
+      "action": "document_added",
+      "document": "ai",
+      "version": 2
+    },
+    {
+      "at": "2026-11-14T06:20:08.812253+00:00",
+      "action": "approval_recorded",
+      "document": "auth",
+      "version": 2,
+      "actor": "가상 시나리오 작성자",
+      "reason": "가상 팀 결정: 비활성 계정 조회 차단으로 두 문서의 기준을 변경한다. 실제 팀 승인 아님.",
+      "identity_verified": false
+    },
+    {
+      "at": "2026-11-14T06:20:08.812515+00:00",
+      "action": "approval_recorded",
+      "document": "ai",
+      "version": 2,
+      "actor": "가상 시나리오 작성자",
+      "reason": "가상 팀 결정: 비활성 계정 조회 차단으로 두 문서의 기준을 변경한다. 실제 팀 승인 아님.",
+      "identity_verified": false
+    },
+    {
+      "at": "2026-11-14T07:27:48.862517+00:00",
+      "action": "review_applied",
+      "review": "review-128b2a511919",
+      "coverage": "complete"
+    }
+  ],
+  "applied_reviews": [
+    "review-bef911f51aa5",
+    "review-669aa0970d0e",
+    "review-128b2a511919"
+  ],
+  "reviews": {
+    "review-bef911f51aa5": {
+      "bundle_sha256": "48b097434202830744dc762fe6ecc92cc2268eb7e1d4a2353cc10e1d5c5aa3b2",
+      "revision": 6
+    },
+    "review-669aa0970d0e": {
+      "bundle_sha256": "847f51947176d01956b9d274a264f7f4df56b7d7b6c0b76a231881cf87a180b7",
+      "revision": 8
+    },
+    "review-128b2a511919": {
+      "bundle_sha256": "f0e680512c3adb151288aecc7bc33f32480442a425a300291e586b9f9b46a903",
+      "revision": 12
+    }
+  },
+  "last_reviewed_versions": {
+    "auth": 2,
+    "ai": 2,
+    "frontend": 1
+  },
+  "last_review_revision": 13,
+  "last_review_coverage": "complete"
+}

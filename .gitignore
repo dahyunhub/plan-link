@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+.env
+.env.*
+!.env.example
+.venv/
+.lock
+
+# 실제 문서와 실행 데이터는 로컬에 보관하고 가상 데모만 공유합니다.
+/data/*
+!/data/demo/
