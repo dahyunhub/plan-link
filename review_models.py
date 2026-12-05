@@ -12,6 +12,8 @@ class Evidence(Model):
     document: str
     version: int
     quote: str
+    start_line: int | None = None
+    end_line: int | None = None
 
 
 class LineEvidence(Model):

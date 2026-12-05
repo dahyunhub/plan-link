@@ -58,7 +58,7 @@ npm run dev
 | issues | 쟁점별 id, status, needs_recheck, history 등을 포함하는 누적 목록 |
 | changes | 이번 문서 변경 요약과 근거 |
 
-`evidence`의 document는 `minutes` 또는 `plan`, version은 문서 버전, quote는 실제 인용문입니다. `action`은 안건 복사에 사용합니다. 안정적인 쟁점 번호와 해결 상태는 `issues`에서 확인합니다. 표시는 React의 텍스트 렌더링을 사용합니다.
+`evidence`의 document는 `minutes` 또는 `plan`, version은 문서 버전, quote는 실제 인용문입니다. 새 검토의 근거에는 해당 버전에서 빈 줄을 포함해 1부터 세는 `start_line`과 `end_line`도 포함됩니다. `action`은 안건 복사에 사용합니다. 안정적인 쟁점 번호와 해결 상태는 `issues`에서 확인합니다. 표시는 React의 텍스트 렌더링을 사용합니다.
 
 ### 수정본 재검토
 

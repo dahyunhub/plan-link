@@ -35,7 +35,7 @@ def answer(request):
     else:
         result["resolutions"] = [{"issue_id": key, "reason": "현재 기획안을 수정했습니다.", "evidence": evidence}
                                  for key, issue in bundle["issues"].items() if issue["status"] != "resolved"]
-    return ReviewResult.model_validate(result).model_dump()
+    return ReviewResult.model_validate(result).model_dump(exclude_none=True)
 
 
 class APITests(unittest.TestCase):
@@ -87,15 +87,18 @@ class APITests(unittest.TestCase):
 
     def test_options_and_draft_use_latest_authenticated_review_and_validate_source(self):
         incorrect = False
+        line = 0
 
         def generate(instructions, input_text, result_model):
             request = json.loads(input_text)
-            self.assertEqual([doc["text"] for doc in request["documents"]], [MINUTES, CONFLICT])
             key = request["findings"][0]["key"]
             if result_model.__name__ == "OptionsResult":
+                self.assertEqual([doc["text"] for doc in request["documents"]], [MINUTES, CONFLICT])
                 return {"items": [{"finding": key, "options": [{"label": "선택으로 결정", "hint": "기획안 수정"}]}]}
+            self.assertEqual([doc["lines"] for doc in request["documents"]],
+                             [[{"line": 0, "text": MINUTES}], [{"line": 0, "text": CONFLICT}]])
             self.assertEqual(request["decisions"], [{"finding": key, "text": "선택으로 결정"}])
-            return {"edits": [{"document": "plan", "finding": key, "kind": "replace", "line": 0,
+            return {"edits": [{"document": "plan", "finding": key, "kind": "replace", "line": line,
                                "before": MINUTES if incorrect else CONFLICT, "after": FIXED}], "notes": []}
 
         result = self.create()
@@ -112,6 +115,10 @@ class APITests(unittest.TestCase):
         draft_reply = self.client.post(api + "/draft-edits", headers=headers, json=draft)
         self.assertEqual(draft_reply.status_code, 200, draft_reply.text)
         self.assertEqual(draft_reply.json()["edits"][0]["after"], FIXED)
+        line = 3  # 줄 번호를 잘못 세도 원문이 한 번만 있으면 그 줄로 옮긴다.
+        draft_reply = self.client.post(api + "/draft-edits", headers=headers, json=draft)
+        self.assertEqual(draft_reply.status_code, 200, draft_reply.text)
+        self.assertEqual(draft_reply.json()["edits"][0]["line"], 0)
         incorrect = True
         self.assertEqual(self.client.post(api + "/draft-edits", headers=headers, json=draft).status_code, 502)
         self.assertEqual(self.client.post(api + "/recheck", headers=headers, json={"plan": FIXED}).status_code, 200)
@@ -209,6 +216,7 @@ class AICallTests(unittest.TestCase):
         ]
         wrong_line = False
         quotes = {}
+        expected_ranges = {}
 
         def respond(instructions, context, schema, config):
             payload = json.loads(context)
@@ -221,9 +229,13 @@ class AICallTests(unittest.TestCase):
                 row = next(row for row in numbered if "전화번호" in row)
                 number, line = row.split(": ", 1)
                 self.assertEqual(documents[len(evidence)]["text"].split("\n")[int(number) - 1], line)
-                quotes[doc["id"]] = line.strip()
-                evidence.append({"document": doc["id"], "version": 1, "start_line": int(number),
-                                 "end_line": 10000 if wrong_line else int(number)})
+                start = int(number)
+                end = start + 1 if doc["id"] == "minutes" else start
+                source = documents[len(evidence)]["text"].split("\n")
+                quotes[doc["id"]] = "\n".join(source[start - 1:end]).strip()
+                expected_ranges[doc["id"]] = (start, end)
+                evidence.append({"document": doc["id"], "version": 1, "start_line": start,
+                                 "end_line": 10000 if wrong_line else end})
             return schema(
                 coverage="complete", limitations=[], changes=[], resolutions=[],
                 reviewed_documents=[{"document": doc["id"], "version": 1} for doc in payload["documents"]],
@@ -241,6 +253,8 @@ class AICallTests(unittest.TestCase):
             outcome = response.json()
             evidence = outcome["findings"][0]["evidence"]
             self.assertEqual({ref["document"]: ref["quote"] for ref in evidence}, quotes)
+            self.assertEqual({ref["document"]: (ref["start_line"], ref["end_line"]) for ref in evidence},
+                             expected_ranges)
             folder = Path(directory) / outcome["workspace_id"] / "reviews" / outcome["review_id"]
             accepted = json.loads((folder / "accepted-result.json").read_text())
             self.assertEqual(accepted["standards"], [])
@@ -283,3 +297,139 @@ class AICallTests(unittest.TestCase):
                     with self.assertRaises(AIError) as context:
                         analyze(request)
                     self.assertEqual(context.exception.status, status)
+
+
+class DraftValidationTests(unittest.TestCase):
+    documents = [{"id": "plan", "name": "기획안", "role": "target", "text": f"# 기획안\n\n{CONFLICT}\n- 구글 로그인 지원"}]
+    findings = [{"key": "phone"}, {"key": "google"}]
+    decisions = [{"finding": "phone", "text": "선택으로"}, {"finding": "google", "text": "구글 포함"}]
+
+    def draft(self, edits):
+        from drafting import generate_draft
+        return generate_draft(lambda *_: {"edits": edits, "notes": []}, self.documents, self.findings, self.decisions)
+
+    def test_wrong_line_is_moved_to_unique_exact_match(self):
+        result = self.draft([{"document": "plan", "finding": "phone", "kind": "replace", "line": 3,
+                              "before": CONFLICT, "after": FIXED}])
+        self.assertEqual(result.edits[0].line, 2)
+
+    def test_no_op_replace_becomes_note(self):
+        result = self.draft([
+            {"document": "plan", "finding": "phone", "kind": "replace", "line": 2, "before": CONFLICT, "after": FIXED},
+            {"document": "plan", "finding": "google", "kind": "replace", "line": 3,
+             "before": "- 구글 로그인 지원", "after": "- 구글 로그인 지원"},
+        ])
+        self.assertEqual([edit.finding for edit in result.edits], ["phone"])
+        self.assertEqual([note.finding for note in result.notes], ["google"])
+        self.assertIn("이미 반영", result.notes[0].text)
+
+    def test_ambiguous_wrong_line_still_fails(self):
+        self.documents = [{**self.documents[0], "text": f"{CONFLICT}\n{CONFLICT}\n끝"}]
+        with self.assertRaises(AIError):
+            self.draft([{"document": "plan", "finding": "phone", "kind": "replace", "line": 2,
+                         "before": CONFLICT, "after": FIXED}])
+
+
+class ResolutionConsistencyTests(unittest.TestCase):
+    documents = [{"id": "minutes", "version": 2}, {"id": "plan", "version": 2}]
+
+    def setUp(self):
+        evidence = [{"document": "minutes"}, {"document": "plan"}]
+        old = {"minutes": "m1", "plan": "p1"}
+        self.issues = {"ISSUE-0001": {"key": "phone", "title": "전화번호", "detail": "다름", "status": "open",
+                                      "evidence": evidence, "evidence_hashes": old},
+                       "ISSUE-0002": {"key": "google", "title": "구글", "detail": "다름", "status": "open",
+                                      "evidence": evidence, "evidence_hashes": old}}
+        self.current = {"minutes": "m1", "plan": "p2"}
+
+    def resolution(self, issue_id, docs=("minutes", "plan")):
+        return {"issue_id": issue_id, "reason": "고쳐짐", "evidence": [{"document": doc} for doc in docs]}
+
+    def verdict(self, issue_id, resolved, docs=("minutes", "plan")):
+        from ai_review import Verdict
+        return Verdict(issue_id=issue_id, resolved=resolved, reason="판정",
+                       evidence=[{"document": doc, "version": 1, "start_line": 3, "end_line": 3}
+                                 for doc in (docs if resolved else ())])
+
+    def settle(self, result, verdicts=(), error=False):
+        from ai_review import settle_resolutions
+        def judge(issues, documents, config):
+            if error:
+                raise AIError("실패")
+            return {item.issue_id: item for item in verdicts}
+        with patch("ai_review.adjudicate", side_effect=judge) as mocked:
+            kept = settle_resolutions(result, self.issues, self.current, self.documents, ("key", "model"))
+        return kept, mocked
+
+    def test_resolution_confirmed_uses_adjudicated_evidence(self):
+        result = {"coverage": "complete", "findings": [], "resolutions": [self.resolution("ISSUE-0001", ("plan",))]}
+        kept, _ = self.settle(result, [self.verdict("ISSUE-0001", True)])
+        self.assertEqual([r["issue_id"] for r in kept], ["ISSUE-0001"])
+        self.assertEqual({(r["document"], r["version"]) for r in kept[0]["evidence"]}, {("minutes", 2), ("plan", 2)})
+        self.assertEqual(kept[0]["reason"], "판정")
+
+    def test_resolution_judged_open_is_dropped(self):
+        result = {"coverage": "complete", "findings": [], "resolutions": [self.resolution("ISSUE-0001")]}
+        self.assertEqual(self.settle(result, [self.verdict("ISSUE-0001", False)])[0], [])
+
+    def test_conflict_judged_resolved_drops_the_finding(self):
+        result = {"coverage": "complete", "findings": [{"key": "phone", "detail": "남음"}, {"key": "email", "detail": "x"}],
+                  "resolutions": [self.resolution("ISSUE-0001")]}
+        kept, _ = self.settle(result, [self.verdict("ISSUE-0001", True)])
+        self.assertEqual([r["issue_id"] for r in kept], ["ISSUE-0001"])
+        self.assertEqual([f["key"] for f in result["findings"]], ["email"])
+
+    def test_refound_issue_with_changed_documents_is_rechecked(self):
+        result = {"coverage": "complete", "findings": [{"key": "phone", "detail": "기록 남음"}], "resolutions": []}
+        kept, _ = self.settle(result, [self.verdict("ISSUE-0001", True)])
+        self.assertEqual([r["issue_id"] for r in kept], ["ISSUE-0001"])
+        self.assertEqual(result["findings"], [])
+
+    def test_refound_issue_judged_open_stays_found(self):
+        result = {"coverage": "complete", "findings": [{"key": "phone", "detail": "다름"}], "resolutions": []}
+        kept, _ = self.settle(result, [self.verdict("ISSUE-0001", False)])
+        self.assertEqual(kept, [])
+        self.assertEqual(len(result["findings"]), 1)
+
+    def test_refound_issue_with_unchanged_documents_skips_adjudication(self):
+        self.current = {"minutes": "m1", "plan": "p1"}
+        result = {"coverage": "complete", "findings": [{"key": "phone", "detail": "다름"}], "resolutions": []}
+        kept, mocked = self.settle(result)
+        self.assertEqual(kept, [])
+        mocked.assert_not_called()
+
+    def test_incomplete_adjudication_evidence_keeps_issue_open(self):
+        result = {"coverage": "complete", "findings": [], "resolutions": [self.resolution("ISSUE-0001")]}
+        self.assertEqual(self.settle(result, [self.verdict("ISSUE-0001", True, ("plan",))])[0], [])
+
+    def test_failed_adjudication_keeps_only_unambiguous_resolutions(self):
+        result = {"coverage": "complete", "findings": [{"key": "phone", "detail": "남음"}],
+                  "resolutions": [self.resolution("ISSUE-0001"), self.resolution("ISSUE-0002")]}
+        kept, _ = self.settle(result, error=True)
+        self.assertEqual([r["issue_id"] for r in kept], ["ISSUE-0002"])
+        self.assertEqual(len(result["findings"]), 1)
+
+    def test_resolutions_the_validator_would_reject_skip_adjudication(self):
+        self.current = {"minutes": "m1", "plan": "p1"}
+        result = {"coverage": "complete", "findings": [],
+                  "resolutions": [self.resolution("ISSUE-0001"), self.resolution("ISSUE-0009")]}
+        kept, mocked = self.settle(result)
+        self.assertEqual(kept, [])
+        mocked.assert_not_called()
+
+    def test_partial_review_resolves_nothing(self):
+        result = {"coverage": "partial", "findings": [], "resolutions": [self.resolution("ISSUE-0001")]}
+        self.assertEqual(self.settle(result)[0], [])
+
+
+class CurrentVersionEvidenceTests(unittest.TestCase):
+    def test_unchanged_old_quote_moves_to_current_version(self):
+        from ai_review import move_to_current
+        versions = {("minutes", 1): ("a", ["# 회의록", "소셜은 둘만", "메일 24시간 유효"]),
+                    ("minutes", 2): ("b", ["# 회의록", "소셜은 셋", "", "메일 24시간 유효"])}
+        ref = {"document": "minutes", "version": 1, "start_line": 3, "end_line": 3}
+        move_to_current(ref, versions, {"minutes": 2})
+        self.assertEqual(ref, {"document": "minutes", "version": 2, "start_line": 4, "end_line": 4})
+        changed = {"document": "minutes", "version": 1, "start_line": 2, "end_line": 2}
+        move_to_current(changed, versions, {"minutes": 2})
+        self.assertEqual(changed["version"], 1)

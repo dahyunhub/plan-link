@@ -259,8 +259,15 @@ class Project:
             if approved_only and version != doc["approved"]:
                 raise SyncError("현재 승인 기준은 승인된 버전에서만 인용할 수 있습니다.")
             quote = require_text(ref.get("quote"), "근거 인용")
-            if len(quote) < 8 or quote not in doc["versions"][str(version)]["text"]:
+            source = doc["versions"][str(version)]["text"]
+            if len(quote) < 8 or quote not in source:
                 raise SyncError("근거 인용이 너무 짧거나 원문에 없습니다.")
+            start, end = ref.get("start_line"), ref.get("end_line")
+            if start is not None or end is not None:
+                lines = source.split("\n")
+                if (type(start) is not int or type(end) is not int or not 1 <= start <= end <= len(lines)
+                        or "\n".join(lines[start - 1:end]).strip() != quote):
+                    raise SyncError("근거에 기록된 줄 범위가 원문 인용과 일치하지 않습니다.")
 
     def validate(self, result, bundle, state):
         allowed = {"review_id", "bundle_sha256", "coverage", "limitations", "reviewed_documents",
