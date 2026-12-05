@@ -57,6 +57,33 @@ class APITests(unittest.TestCase):
         self.assertEqual(response.json()["issues"][0]["status"], "resolved")
         self.assertEqual(response.json()["resolutions"][0]["issue_id"], result["issues"][0]["id"])
 
+    def test_document_set_rechecks_base_and_preserves_issue_identity(self):
+        documents = [
+            {"id": "meeting", "name": "결정 기록", "role": "base", "text": CONFLICT},
+            {"id": "plan", "name": "기획안", "role": "target", "text": FIXED},
+            {"id": "spec", "name": "API 명세", "role": "target", "text": FIXED},
+        ]
+        response = self.client.post("/api/reviews", json={"documents": documents})
+        self.assertEqual(response.status_code, 201, response.text)
+        result = response.json()
+        url = f"/api/reviews/{result['workspace_id']}/recheck"
+        headers = {"Authorization": "Bearer " + result["access_token"]}
+        self.assertEqual(self.client.post(url, headers=headers, json={"documents": documents[:-1]}).status_code, 422)
+        self.assertEqual(self.client.post(url, headers=headers, json={"plan": FIXED}).status_code, 422)
+        documents[0]["text"] = MINUTES
+        response = self.client.post(url, headers=headers, json={"documents": documents})
+        self.assertEqual(response.status_code, 200, response.text)
+        resolution = response.json()["resolutions"][0]
+        self.assertEqual(resolution["issue_id"], result["issues"][0]["id"])
+        self.assertEqual({ref["document"]: ref["version"] for ref in resolution["evidence"]},
+                         {"meeting": 2, "plan": 1, "spec": 1})
+
+    def test_document_set_rejects_duplicate_ids_and_extra_base(self):
+        base = {"id": "meeting", "name": "결정 기록", "role": "base", "text": MINUTES}
+        other = {"id": "spec", "name": "명세", "role": "target", "text": FIXED}
+        for invalid in [[base, {**other, "id": "meeting"}], [base, {**other, "role": "base"}]]:
+            self.assertEqual(self.client.post("/api/reviews", json={"documents": invalid}).status_code, 422)
+
     def test_workspace_isolation_and_authorization(self):
         first, second = self.create(), self.create()
         response = self.client.post(f"/api/reviews/{first['workspace_id']}/recheck", json={"plan": FIXED},

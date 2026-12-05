@@ -105,3 +105,6 @@ dialog textarea { margin-top: 14px; min-height: min(58vh, 460px); }
   .result-layout { grid-template-columns: 1fr; }
   .agenda-preview { position: static; }
 }
+
+.add-doc { margin-top: 20px; padding: 14px 16px; border: 1px dashed #d6d3d1; border-radius: 14px; }
+.doc-name { width: 100%; padding: 6px 8px; font: inherit; font-size: 18px; font-weight: 700; border: 1px solid var(--border); border-radius: 8px; }

@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 
 const maxBytes = 10 * 1024 * 1024
 
-export function DocPanel({ doc, locked, onChange }) {
+export function DocPanel({ doc, locked, onChange, onRemove, onRename }) {
   const dialog = useRef(null)
   const input = useRef(null)
   const operation = useRef(0)
@@ -34,6 +34,9 @@ export function DocPanel({ doc, locked, onChange }) {
       if (!text.trim()) throw new Error('파일에서 읽을 수 있는 글자를 찾지 못했어요.')
       onChange(text)
       setFile(picked.name)
+      if (onRename && /^검토할 문서 \d+$/.test(doc.name)) {
+        onRename(picked.name.replace(/\.[^.]+$/, '').slice(0, 120))
+      }
     } catch (err) {
       if (operation.current === current) setError(err.message)
     } finally {
@@ -58,10 +61,16 @@ export function DocPanel({ doc, locked, onChange }) {
     }}>
     <div className="row between">
       <span className="chip">{doc.role === 'base' ? '기준 문서' : '검토할 문서'}</span>
-      <button type="button" className="quiet" onClick={() => dialog.current.showModal()}>크게 보기</button>
+      <div className="row">
+        <button type="button" className="quiet" onClick={() => dialog.current.showModal()}>크게 보기</button>
+        {onRemove && <button type="button" className="quiet" onClick={onRemove}>빼기</button>}
+      </div>
     </div>
-    <h2><label htmlFor={`doc-${doc.id}`}>{doc.name}</label></h2>
-    <textarea id={`doc-${doc.id}`} value={doc.text} readOnly={locked}
+    {onRename
+      ? <input className="doc-name" aria-label="문서 이름" value={doc.name} maxLength={120}
+          onChange={event => onRename(event.target.value)} />
+      : <h2><label htmlFor={`doc-${doc.id}`}>{doc.name}</label></h2>}
+    <textarea id={`doc-${doc.id}`} aria-label={doc.name || "문서 내용"} value={doc.text} readOnly={locked}
       placeholder={`${doc.name} 내용을 여기에 붙여넣어 주세요.`}
       onChange={event => changeText(event.target.value)} />
     <div className="row between">

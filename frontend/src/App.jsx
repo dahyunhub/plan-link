@@ -40,6 +40,7 @@ export default function App() {
   const [result, setResult] = useState(null)
   const [session, setSession] = useState(null)
   const [screen, setScreen] = useState('review')
+  const [filter, setFilter] = useState('')
   const [agenda, setAgenda] = useState([])
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -98,7 +99,17 @@ export default function App() {
     setResult(null)
     setSession(null)
     setAgenda([])
+    setFilter('')
     setError('')
+  }
+
+  function addDocument() {
+    setDocuments(previous => {
+      if (previous.length >= 5) return previous
+      return [...previous, {
+        id: crypto.randomUUID(), role: 'target', name: `검토할 문서 ${previous.length}`, text: '',
+      }]
+    })
   }
 
   function go(next) {
@@ -130,12 +141,20 @@ export default function App() {
       <form onSubmit={run}>
         <div className="docs">
           {documents.map(doc => <DocPanel key={doc.id} doc={doc}
-            locked={!!busy || (doc.role === 'base' && !!session)}
+            locked={!!busy}
+            onRemove={!session && !busy && !['minutes', 'plan'].includes(doc.id)
+              ? () => setDocuments(previous => previous.filter(item => item.id !== doc.id)) : undefined}
+            onRename={!session && !busy && !['minutes', 'plan'].includes(doc.id)
+              ? name => setDocuments(previous => previous.map(item => item.id === doc.id ? { ...item, name } : item)) : undefined}
             onChange={text => setDocuments(previous => previous.map(item => item.id === doc.id ? { ...item, text } : item))} />)}
         </div>
+        {!session && documents.length < 5 && <section className="add-doc row between">
+          <div><strong>검토할 문서 추가</strong><p className="muted">기획안과 명세를 최대 4개까지 함께 검토할 수 있어요.</p></div>
+          <button type="button" disabled={!!busy} onClick={addDocument}>+ 입력칸 추가</button>
+        </section>}
         <div className="actions">
           {session && <button type="button" disabled={!!busy} onClick={reset}>새 검토</button>}
-          <button className="primary" disabled={!!busy || documents.some(doc => !doc.text.trim())}>
+          <button className="primary" disabled={!!busy || documents.some(doc => !doc.text.trim() || !doc.name.trim())}>
             {session ? '수정본 검토하기' : '검토하기'}
           </button>
         </div>
@@ -146,6 +165,11 @@ export default function App() {
         <h2 id="review-results" ref={resultsHeading} tabIndex={-1}>검토 결과</h2>
         {result.coverage === 'partial' && <p className="notice">일부 문서만 검토했어요. 전체 반영 여부는 아직 확인할 수 없어요.</p>}
         {!!result.limitations.length && <ul>{result.limitations.map((message, index) => <li key={index}>{message}</li>)}</ul>}
+        {documents.length > 2 && <div className="row" aria-label="문서별 보기" role="group">
+          {[{ id: '', name: '전체 문서' }, ...documents].map(doc => <button key={doc.id} type="button"
+            className={filter === doc.id ? 'soft' : ''} aria-pressed={filter === doc.id}
+            onClick={() => setFilter(doc.id)}>{doc.name}</button>)}
+        </div>}
         <div className="result-layout">
         <div className="stack">
         {!!resolved.length && <div className="notice">
@@ -156,13 +180,14 @@ export default function App() {
           <h3>다시 확인할 안건 {recheck.length}개</h3>
           <ul>{recheck.map(issue => <li key={issue.id}>{issue.title}</li>)}</ul>
         </div>}
-        {result.findings.map(finding => {
+        {result.findings.filter(finding => !filter || finding.evidence.some(ref => ref.document === filter)).map(finding => {
           const selected = agenda.some(item => item.key === finding.key)
           return <FindingCard key={finding.key} finding={finding} documents={documents}>
             <button className={selected ? 'soft' : ''} type="button" aria-pressed={selected}
               onClick={() => toggle(finding)}>{selected ? '회의 안건에서 빼기' : '회의 안건에 담기'}</button>
           </FindingCard>
         })}
+        {filter && result.findings.length > 0 && !result.findings.some(item => item.evidence.some(ref => ref.document === filter)) && <p className="card">이 문서를 근거로 한 안건이 없어요.</p>}
         {!result.findings.length && <p className="card">이번 검토에서 새로 확인된 안건이 없어요.</p>}
         </div>
         <AgendaPreview items={agenda} onOpen={() => go('agenda')} />

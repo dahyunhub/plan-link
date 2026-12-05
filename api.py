@@ -18,7 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from ai_review import AIError, analyze
-from review_models import RecheckInput, ReviewInput
+from review_models import DocumentSet, RecheckInput, ReviewInput
 from sync import Project, ROOT, SyncError, atomic_write, json_text
 
 
@@ -66,7 +66,7 @@ def create_app(data_dir=None, reviewer=analyze):
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request, error):
         # Pydantic's default errors include the submitted document text.
-        return JSONResponse({"detail": "회의록과 기획안은 공백을 제외한 8자 이상, 각 30,000자 이하여야 합니다."}, 422)
+        return JSONResponse({"detail": "기준 문서 1개와 검토 문서 1~4개가 필요합니다. 문서 이름과 길이(8~30,000자)를 확인해 주세요."}, 422)
 
     @contextmanager
     def admission():
@@ -102,12 +102,14 @@ def create_app(data_dir=None, reviewer=analyze):
             raise HTTPException(404, "검토 공간을 찾을 수 없습니다.")
         return Project(folder)
 
-    def add_document(project, doc_id, text, title):
+    roles = {"base": "기준 문서", "target": "검토 문서"}
+
+    def add_document(project, doc_id, text, title, role="서비스 기획자"):
         if len(text.strip()) < 8:
             raise HTTPException(422, "문서는 공백을 제외한 8자 이상이어야 합니다.")
         source = project.path / (doc_id + ".txt")
         atomic_write(source, text)
-        project.add(doc_id, source, title=title, role="서비스 기획자")
+        project.add(doc_id, source, title=title, role=role)
 
     def run_review(project):
         info = project.review()
@@ -136,7 +138,7 @@ def create_app(data_dir=None, reviewer=analyze):
         return {"status": "ok", "ai_configured": bool(os.environ.get("OPENAI_API_KEY") and os.environ.get("OPENAI_MODEL"))}
 
     @app.post("/api/reviews", status_code=201)
-    def review(body: ReviewInput):
+    def review(body: ReviewInput | DocumentSet):
         with admission():
             workspace_id = uuid.uuid4().hex
             project = Project(root / workspace_id)
@@ -144,8 +146,12 @@ def create_app(data_dir=None, reviewer=analyze):
             token = secrets.token_urlsafe(32)
             atomic_write(project.path / "access.json", json_text({"token_hash": hashlib.sha256(token.encode()).hexdigest()}))
             try:
-                add_document(project, "minutes", body.minutes, "지난 회의록")
-                add_document(project, "plan", body.plan, "최신 기획안")
+                if isinstance(body, DocumentSet):
+                    for doc in body.documents:
+                        add_document(project, doc.id, doc.text, doc.name.strip(), roles[doc.role])
+                else:
+                    add_document(project, "minutes", body.minutes, "지난 회의록")
+                    add_document(project, "plan", body.plan, "최신 기획안")
                 result = run_review(project)
             except Exception:
                 shutil.rmtree(project.path)
@@ -153,10 +159,23 @@ def create_app(data_dir=None, reviewer=analyze):
             return {**result, "access_token": token}
 
     @app.post("/api/reviews/{workspace_id}/recheck")
-    def recheck(workspace_id: str, body: RecheckInput, authorization: str | None = Header(default=None)):
+    def recheck(workspace_id: str, body: RecheckInput | DocumentSet, authorization: str | None = Header(default=None)):
         project = authorize(workspace_id, authorization)
         with admission():
-            add_document(project, "plan", body.plan, "최신 기획안")
+            with project.locked() as state:
+                existing = {doc["id"]: (doc["title"], doc["role"])
+                            for doc in state["documents"].values() if doc["active"]}
+            if isinstance(body, DocumentSet):
+                submitted = {doc.id: (doc.name.strip(), roles[doc.role]) for doc in body.documents}
+                if submitted != existing:
+                    raise HTTPException(422, "재검토에서는 같은 문서의 수정본을 입력해 주세요.")
+                for doc in body.documents:
+                    add_document(project, doc.id, doc.text, doc.name.strip(), roles[doc.role])
+            else:
+                if existing != {"minutes": ("지난 회의록", "서비스 기획자"),
+                                "plan": ("최신 기획안", "서비스 기획자")}:
+                    raise HTTPException(422, "이 검토 공간에는 문서 배열이 필요합니다.")
+                add_document(project, "plan", body.plan, "최신 기획안")
             return run_review(project)
 
     return app

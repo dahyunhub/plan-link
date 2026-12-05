@@ -22,8 +22,7 @@ export async function request(path, { body, token } = {}) {
 }
 
 export function review(documents, session) {
-  const [minutes, plan] = documents.map(doc => doc.text)
   return session
-    ? request(`/reviews/${session.id}/recheck`, { body: { plan }, token: session.token })
-    : request('/reviews', { body: { minutes, plan } })
+    ? request(`/reviews/${session.id}/recheck`, { body: { documents }, token: session.token })
+    : request('/reviews', { body: { documents } })
 }
