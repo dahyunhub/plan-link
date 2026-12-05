@@ -147,7 +147,12 @@ class APITests(unittest.TestCase):
             result["findings"][0]["evidence"][0]["quote"] = "원문에 없는 내용을 지어냈습니다."
             return result
         client = TestClient(create_app(self.tmp.name, reviewer=fabricated))
-        self.assertEqual(client.post("/api/reviews", json={"minutes": MINUTES, "plan": CONFLICT}).status_code, 502)
+        with self.assertLogs("uvicorn.error", level="WARNING") as logs:
+            reply = client.post("/api/reviews", json={"minutes": MINUTES, "plan": CONFLICT})
+        self.assertEqual(reply.status_code, 502)
+        self.assertIn("근거 인용이 너무 짧거나 원문에 없습니다", reply.json()["detail"])
+        self.assertNotIn(MINUTES, "\n".join(logs.output))
+        self.assertNotIn("원문에 없는 내용을 지어냈습니다", "\n".join(logs.output))
 
     def test_failed_recheck_can_retry(self):
         result = self.create()
@@ -209,6 +214,7 @@ class AICallTests(unittest.TestCase):
             payload = json.loads(context)
             self.assertIs(schema, ReviewAnalysis)
             self.assertNotIn("bundle_sha256", schema.model_fields)
+            self.assertNotIn("standards", schema.model_fields)
             evidence = []
             for doc in payload["documents"]:
                 numbered = doc["versions"]["1"]["lines"].split("\n")
@@ -219,7 +225,7 @@ class AICallTests(unittest.TestCase):
                 evidence.append({"document": doc["id"], "version": 1, "start_line": int(number),
                                  "end_line": 10000 if wrong_line else int(number)})
             return schema(
-                coverage="complete", limitations=[], changes=[], standards=[], resolutions=[],
+                coverage="complete", limitations=[], changes=[], resolutions=[],
                 reviewed_documents=[{"document": doc["id"], "version": 1} for doc in payload["documents"]],
                 findings=[{"key": "phone", "kind": "conflict", "severity": "medium",
                            "title": "전화번호 입력 조건 불일치", "detail": "선택과 필수가 다릅니다.",
@@ -237,6 +243,7 @@ class AICallTests(unittest.TestCase):
             self.assertEqual({ref["document"]: ref["quote"] for ref in evidence}, quotes)
             folder = Path(directory) / outcome["workspace_id"] / "reviews" / outcome["review_id"]
             accepted = json.loads((folder / "accepted-result.json").read_text())
+            self.assertEqual(accepted["standards"], [])
             self.assertEqual(accepted["bundle_sha256"], digest((folder / "bundle.json").read_text()))
             self.assertEqual(
                 {doc["document"]: doc["sha256"] for doc in accepted["reviewed_documents"]},
@@ -258,12 +265,12 @@ class AICallTests(unittest.TestCase):
             bundle = json.dumps({"review_id": "review-test", "documents": []})
             (Path(folder) / "bundle.json").write_text(bundle)
             parsed = ReviewAnalysis(coverage="partial", limitations=["가상 응답"], reviewed_documents=[],
-                                    changes=[], standards=[], findings=[], resolutions=[])
+                                    changes=[], findings=[], resolutions=[])
             client = MagicMock()
             client.__enter__.return_value = client
             with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key", "OPENAI_MODEL": "test-model"}), patch("ai_review.OpenAI", return_value=client):
                 client.responses.parse.return_value = SimpleNamespace(status="completed", output_parsed=parsed)
-                self.assertEqual(analyze(request), {**parsed.model_dump(), "review_id": "review-test",
+                self.assertEqual(analyze(request), {**parsed.model_dump(), "standards": [], "review_id": "review-test",
                                                     "bundle_sha256": digest(bundle)})
                 self.assertFalse(client.responses.parse.call_args.kwargs["store"])
                 client.responses.parse.return_value = SimpleNamespace(status="incomplete", output_parsed=None)

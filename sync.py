@@ -24,6 +24,10 @@ class SyncError(Exception):
     pass
 
 
+class ReviewValidationError(SyncError):
+    """A review result violated a document or issue validation rule."""
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -363,7 +367,10 @@ class Project:
                 live = s["documents"][doc["id"]]
                 for version in doc["versions"]:
                     self.content(live, int(version))
-            self.validate(result, bundle, s)
+            try:
+                self.validate(result, bundle, s)
+            except SyncError as error:
+                raise ReviewValidationError(str(error)) from error
             docs = {d["id"]: d for d in bundle["documents"]}
             updated = set()
             for finding in result["findings"]:

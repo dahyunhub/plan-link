@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import secrets
@@ -21,7 +22,9 @@ from ai_review import AIError, analyze, structured_response
 from drafting import DraftInput, OptionsInput, generate_draft, generate_options
 from extract_text import ExtractionError, MAX_UPLOAD_BYTES, extract_text
 from review_models import DocumentSet, RecheckInput, ReviewInput
-from sync import Project, ROOT, SyncError, atomic_write, json_text
+from sync import Project, ROOT, ReviewValidationError, SyncError, atomic_write, json_text
+
+logger = logging.getLogger("uvicorn.error")
 
 
 class BodyLimit:
@@ -126,9 +129,14 @@ def create_app(data_dir=None, reviewer=analyze, generate=structured_response):
             atomic_write(Path(info["result_path"]), json_text(result))
             project.apply(info["result_path"])
         except AIError as error:
+            logger.warning("Review %s: %s", info["review_id"], error)
             raise HTTPException(error.status, str(error)) from error
+        except ReviewValidationError as error:
+            logger.warning("Review %s rejected: %s", info["review_id"], error)
+            raise HTTPException(502, f"검토 결과 검증 실패 · {error}") from error
         except (SyncError, ValueError, KeyError, TypeError) as error:
-            raise HTTPException(502, "AI 결과가 원문·버전 검증을 통과하지 못했습니다. 다시 검토해 주세요.") from error
+            logger.warning("Review %s could not be applied (%s)", info["review_id"], type(error).__name__)
+            raise HTTPException(502, "검토 결과를 반영하지 못했습니다. 다시 검토해 주세요.") from error
         return output(project, info["review_id"])
 
     def output(project, review_id):

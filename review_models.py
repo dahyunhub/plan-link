@@ -59,7 +59,6 @@ class ReviewContent(Model, Generic[Reference]):
     coverage: Literal["complete", "partial"]
     limitations: list[str]
     changes: list[Summary[Reference]]
-    standards: list[Summary[Reference]]
     findings: list[Finding[Reference]]
     resolutions: list[Resolution[Reference]]
 
@@ -72,6 +71,7 @@ class ReviewResult(ReviewContent[Evidence]):
     review_id: str
     bundle_sha256: str
     reviewed_documents: list[ReviewedDocument]
+    standards: list[Summary[Evidence]]
 
 
 class RecheckInput(Model):
