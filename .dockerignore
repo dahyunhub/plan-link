@@ -1,0 +1,9 @@
+.git
+.venv
+.env
+.env.*
+data
+archive
+platform-agent
+__pycache__
+tests

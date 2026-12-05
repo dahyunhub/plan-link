@@ -1,0 +1,101 @@
+# 기획이음 검토 API
+
+React에서 회의록과 기획안을 보내면 AI 비교 결과를 기존 Python 검증기로 검증하고 반환합니다. OpenAI Responses API를 사용하며, 계정의 API 키와 구조화된 출력을 지원하는 모델 설정이 필요합니다. API 사용료가 발생합니다.
+
+## 로컬 실행
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+cp .env.example .env
+```
+
+`.env`에 키와 모델을 입력한 다음 실행합니다. `.env`는 셸에서 읽을 수 있는 형식으로 작성합니다. 프로그램은 환경변수를 읽으며 `.env`를 자동으로 로드하지 않습니다.
+
+```sh
+set -a
+. ./.env
+set +a
+.venv/bin/uvicorn api:app --host 127.0.0.1 --port 8000 --workers 1 --no-access-log
+```
+
+`http://127.0.0.1:8000/docs`에서 API 입력 형식을 확인합니다. `GET /api/health`의 `ai_configured`는 환경변수 설정 여부이며 모델 호출 성공 여부는 별도 확인합니다.
+
+## 프론트 연결
+
+프론트의 API 주소를 로컬에서는 `http://localhost:8000`, 배포 후에는 Python 서버의 HTTPS 주소로 설정합니다. 서버의 `FRONTEND_ORIGINS`에는 React 주소를 쉼표로 구분해 지정합니다.
+
+### 최초 검토
+
+`POST /api/reviews`에 JSON을 전송합니다.
+
+```json
+{
+  "minutes": "회원가입 시 전화번호는 선택 항목으로 한다.",
+  "plan": "회원가입 시 전화번호는 필수 입력 항목이다."
+}
+```
+
+성공 응답은 HTTP 201이며 다음 필드를 포함합니다.
+
+| 필드 | 사용 방법 |
+|---|---|
+| workspace_id | 수정본 검토 시 경로에 사용 |
+| access_token | 최초 응답에만 제공. 브라우저 메모리에 보관하고 재검토 Authorization 헤더에 사용 |
+| review_id | 이번 검토 식별자 |
+| coverage | complete 또는 partial. partial이면 일부 검토 안내 표시 |
+| limitations | 사용자가 확인할 검토 한계 |
+| findings | key, kind, severity, title, detail, action, roles, evidence를 가진 이번 발견 목록 |
+| resolutions | issue_id, reason, evidence를 가진 이번 해결 목록 |
+| issues | 쟁점별 id, status, needs_recheck, history 등을 포함하는 누적 목록 |
+| changes | 이번 문서 변경 요약과 근거 |
+
+`evidence`의 document는 `minutes` 또는 `plan`, version은 문서 버전, quote는 실제 인용문입니다. `action`은 안건 복사에 사용합니다. 안정적인 쟁점 번호와 해결 상태는 `issues`에서 확인합니다. 표시는 React의 텍스트 렌더링을 사용합니다.
+
+### 수정본 재검토
+
+`POST /api/reviews/{workspace_id}/recheck`에 `Authorization: Bearer {access_token}` 헤더와 다음 JSON을 전송합니다.
+
+```json
+{"plan": "회원가입 시 전화번호는 선택 입력 항목이다."}
+```
+
+기존 회의록과 쟁점 이력을 유지하고 새 기획안 버전으로 검토합니다. 성공 응답은 HTTP 200입니다. 최초 검토와 같은 결과 필드를 반환하며 access_token은 다시 반환하지 않습니다. 해결된 항목은 resolutions와 issues의 status로 표시합니다. needs_recheck인 항목은 재확인이 필요합니다.
+
+재검토 실패 시 새 기획안 버전은 보존되며 검증된 기존 쟁점 이력은 유지됩니다. 같은 내용으로 재시도하면 문서 버전을 중복 증가시키지 않습니다. 첫 검토 실패 시 아직 접근 토큰을 전달받지 못한 작업 공간은 정리됩니다.
+
+## 오류 처리
+
+| HTTP 상태 | 프론트 동작 |
+|---|---|
+| 413 / 422 | 입력 크기·내용 안내 |
+| 404 | 접근 정보 확인 또는 새 검토 시작 |
+| 409 | 다른 검토가 진행 중임을 알리고 수동 재시도 |
+| 429 | 서버의 시간당 호출 한도 안내 |
+| 502 | AI 호출·응답·근거 검증 실패 안내와 수동 재시도 |
+| 503 | AI 설정 또는 공급자 호출 제한 안내 |
+| 504 | 시간 초과 안내와 수동 재시도 |
+
+입력은 문서별 30,000자, HTTP 본문은 256,000바이트, 누적 검토 묶음은 240,000바이트로 제한합니다. AI 호출은 60초 제한, 자동 재시도는 0회입니다. 서버는 한 번에 한 건을 처리하며 기본 호출 한도는 시간당 30건입니다. 한도는 실패한 요청도 포함하며 프로세스를 재시작하면 초기화됩니다. 이 한도는 공개 체험용이며 계정별 과금 통제를 대체하지 않습니다.
+
+## 배포 실행 설정
+
+Dockerfile은 Linux의 Python 서버에서 사용합니다. 프론트 정적 호스팅과 Python 서버의 배포 주소는 각각 설정합니다. 기존 파일 저장과 fcntl 잠금을 사용하므로 한 서버 인스턴스, Uvicorn worker 1개와 쓰기 가능한 영구 볼륨을 사용합니다.
+
+```sh
+docker build -t plan-link-api .
+docker volume create plan-link-data
+docker run --rm -p 8000:8000 --env-file .env -e DATA_DIR=/data -v plan-link-data:/data plan-link-api
+```
+
+호스팅 설정에서 `/data`를 영구 볼륨에 연결하고 HTTPS와 `/api/health` 상태 확인을 설정합니다. 호스팅 프록시의 요청 시간 제한은 모델 호출 제한보다 길게 설정합니다. 영구 볼륨 없는 서버리스 환경에서는 재시작·인스턴스 변경 후 문서와 재검토 이력이 유지되지 않습니다.
+
+문서·검토 이력·접근 토큰 해시는 DATA_DIR에 저장됩니다. 현재는 자동 삭제 없이 운영자가 보관 기간을 관리합니다. 체험 종료 후 서버를 중지하고 해당 workspace_id 폴더를 삭제하면 그 검토의 문서와 이력이 제거됩니다. 키와 문서 본문을 애플리케이션 로그에 출력하지 않으며, 호스팅의 요청 본문 기록도 비활성화합니다.
+
+## 검증
+
+```sh
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+테스트는 합성 AI 응답으로 API·검증·이력 처리를 확인합니다. 실제 모델의 탐지 정확도는 키 설정 후 불일치, 정상 일치, 누락 후보, 수정 후 해결 사례로 별도 확인합니다.
