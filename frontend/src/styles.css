@@ -93,3 +93,15 @@ dialog textarea { margin-top: 14px; min-height: min(58vh, 460px); }
   .hero { padding-top: 28px; }
   .card { padding: 16px; }
 }
+
+.result-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 300px); gap: 24px; align-items: start; }
+.stack, .agenda-preview { display: grid; gap: 14px; }
+.agenda-preview { position: sticky; top: 24px; }
+.agenda-preview ol { margin: 0; padding-left: 22px; overflow-wrap: anywhere; }
+.agenda-preview pre { margin: 0; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: #fafaf9; border-radius: 10px; max-height: 300px; overflow-y: auto; }
+.agenda-preview select { padding: 5px; border: 1px solid var(--border); border-radius: 8px; background: white; }
+.agenda-input { min-height: 92px; }
+@media (max-width: 850px) {
+  .result-layout { grid-template-columns: 1fr; }
+  .agenda-preview { position: static; }
+}

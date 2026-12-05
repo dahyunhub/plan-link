@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { Agenda, AgendaPreview } from './Agenda.jsx'
 import { DocPanel } from './DocPanel.jsx'
 import { review } from './api.js'
 
@@ -38,6 +39,8 @@ export default function App() {
   const [documents, setDocuments] = useState(initialDocuments)
   const [result, setResult] = useState(null)
   const [session, setSession] = useState(null)
+  const [screen, setScreen] = useState('review')
+  const [agenda, setAgenda] = useState([])
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const resultsHeading = useRef(null)
@@ -56,6 +59,10 @@ export default function App() {
     try {
       const response = await review(documents, session)
       setResult(response)
+      const findings = new Map(response.findings.map(item => [item.key, item]))
+      setAgenda(previous => previous.filter(item => findings.has(item.key)).map(item => ({
+        ...findings.get(item.key), question: item.question,
+      })))
       if (!session) setSession({ id: response.workspace_id, token: response.access_token })
       requestAnimationFrame(() => resultsHeading.current?.focus())
     } catch (err) {
@@ -90,7 +97,19 @@ export default function App() {
     setDocuments(initialDocuments())
     setResult(null)
     setSession(null)
+    setAgenda([])
     setError('')
+  }
+
+  function go(next) {
+    setScreen(next)
+    window.scrollTo(0, 0)
+  }
+
+  function toggle(finding) {
+    setAgenda(previous => previous.some(item => item.key === finding.key)
+      ? previous.filter(item => item.key !== finding.key)
+      : [...previous, { ...finding, question: finding.action }])
   }
 
   const issues = result?.issues ?? []
@@ -100,6 +119,7 @@ export default function App() {
   return <>
     <header><div className="header-inner"><img src={`${import.meta.env.BASE_URL}logo-wordmark.png`} alt="기획이음" /></div></header>
     <main>
+      {screen === 'agenda' ? <Agenda items={agenda} onChange={setAgenda} onBack={() => go('review')} /> : <>
       <section className="hero">
         <h1>지난 회의의 결정이 기획안에 반영됐는지 확인하세요.</h1>
         <p>회의록과 기획안을 붙여넣거나 파일로 올리면, 서로 다르게 적힌 부분을 원문 근거와 함께 찾아요.</p>
@@ -126,6 +146,8 @@ export default function App() {
         <h2 id="review-results" ref={resultsHeading} tabIndex={-1}>검토 결과</h2>
         {result.coverage === 'partial' && <p className="notice">일부 문서만 검토했어요. 전체 반영 여부는 아직 확인할 수 없어요.</p>}
         {!!result.limitations.length && <ul>{result.limitations.map((message, index) => <li key={index}>{message}</li>)}</ul>}
+        <div className="result-layout">
+        <div className="stack">
         {!!resolved.length && <div className="notice">
           <h3>해결된 안건 {resolved.length}개</h3>
           <ul>{resolved.map(issue => <li key={issue.id}>{issue.title}</li>)}</ul>
@@ -134,9 +156,19 @@ export default function App() {
           <h3>다시 확인할 안건 {recheck.length}개</h3>
           <ul>{recheck.map(issue => <li key={issue.id}>{issue.title}</li>)}</ul>
         </div>}
-        {result.findings.map(finding => <FindingCard key={finding.key} finding={finding} documents={documents} />)}
+        {result.findings.map(finding => {
+          const selected = agenda.some(item => item.key === finding.key)
+          return <FindingCard key={finding.key} finding={finding} documents={documents}>
+            <button className={selected ? 'soft' : ''} type="button" aria-pressed={selected}
+              onClick={() => toggle(finding)}>{selected ? '회의 안건에서 빼기' : '회의 안건에 담기'}</button>
+          </FindingCard>
+        })}
         {!result.findings.length && <p className="card">이번 검토에서 새로 확인된 안건이 없어요.</p>}
+        </div>
+        <AgendaPreview items={agenda} onOpen={() => go('agenda')} />
+        </div>
       </section>}
+      </>}
     </main>
   </>
 }
