@@ -1,5 +1,5 @@
 """Shared AI output and browser input contracts."""
-from typing import Literal
+from typing import Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -14,18 +14,31 @@ class Evidence(Model):
     quote: str
 
 
-class ReviewedDocument(Model):
+class LineEvidence(Model):
     document: str
     version: int
+    start_line: int
+    end_line: int
+
+
+class ReviewedVersion(Model):
+    document: str
+    version: int
+
+
+class ReviewedDocument(ReviewedVersion):
     sha256: str
 
 
-class Summary(Model):
+Reference = TypeVar("Reference", Evidence, LineEvidence)
+
+
+class Summary(Model, Generic[Reference]):
     text: str
-    evidence: list[Evidence]
+    evidence: list[Reference]
 
 
-class Finding(Model):
+class Finding(Model, Generic[Reference]):
     key: str
     kind: Literal["conflict", "possible_conflict", "missing", "unreflected", "needs_definition"]
     severity: Literal["high", "medium", "low"]
@@ -33,25 +46,32 @@ class Finding(Model):
     detail: str
     action: str
     roles: list[str]
-    evidence: list[Evidence]
+    evidence: list[Reference]
 
 
-class Resolution(Model):
+class Resolution(Model, Generic[Reference]):
     issue_id: str
     reason: str
-    evidence: list[Evidence]
+    evidence: list[Reference]
 
 
-class ReviewResult(Model):
-    review_id: str
-    bundle_sha256: str
+class ReviewContent(Model, Generic[Reference]):
     coverage: Literal["complete", "partial"]
     limitations: list[str]
+    changes: list[Summary[Reference]]
+    standards: list[Summary[Reference]]
+    findings: list[Finding[Reference]]
+    resolutions: list[Resolution[Reference]]
+
+
+class ReviewAnalysis(ReviewContent[LineEvidence]):
+    reviewed_documents: list[ReviewedVersion]
+
+
+class ReviewResult(ReviewContent[Evidence]):
+    review_id: str
+    bundle_sha256: str
     reviewed_documents: list[ReviewedDocument]
-    changes: list[Summary]
-    standards: list[Summary]
-    findings: list[Finding]
-    resolutions: list[Resolution]
 
 
 class RecheckInput(Model):

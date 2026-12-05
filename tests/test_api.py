@@ -11,7 +11,8 @@ from fastapi.testclient import TestClient
 
 from ai_review import AIError, analyze
 from api import create_app
-from review_models import ReviewResult
+from review_models import ReviewAnalysis, ReviewResult
+from sync import digest
 
 MINUTES = "회원가입 시 전화번호는 선택 항목으로 한다."
 CONFLICT = "회원가입 시 전화번호는 필수 입력 항목이다."
@@ -194,6 +195,58 @@ class APITests(unittest.TestCase):
 
 
 class AICallTests(unittest.TestCase):
+    def test_sample_review_assembles_exact_quotes_and_trusted_hashes(self):
+        samples = Path(__file__).resolve().parents[1] / "frontend" / "public" / "samples"
+        documents = [
+            {"id": name, "role": role, "name": title,
+             "text": (samples / f"{name}.md").read_text(encoding="utf-8-sig")}
+            for name, role, title in [("minutes", "base", "지난 회의록"), ("plan", "target", "최신 기획안")]
+        ]
+        wrong_line = False
+        quotes = {}
+
+        def respond(instructions, context, schema, config):
+            payload = json.loads(context)
+            self.assertIs(schema, ReviewAnalysis)
+            self.assertNotIn("bundle_sha256", schema.model_fields)
+            evidence = []
+            for doc in payload["documents"]:
+                numbered = doc["versions"]["1"]["lines"].split("\n")
+                row = next(row for row in numbered if "전화번호" in row)
+                number, line = row.split(": ", 1)
+                self.assertEqual(documents[len(evidence)]["text"].split("\n")[int(number) - 1], line)
+                quotes[doc["id"]] = line.strip()
+                evidence.append({"document": doc["id"], "version": 1, "start_line": int(number),
+                                 "end_line": 10000 if wrong_line else int(number)})
+            return schema(
+                coverage="complete", limitations=[], changes=[], standards=[], resolutions=[],
+                reviewed_documents=[{"document": doc["id"], "version": 1} for doc in payload["documents"]],
+                findings=[{"key": "phone", "kind": "conflict", "severity": "medium",
+                           "title": "전화번호 입력 조건 불일치", "detail": "선택과 필수가 다릅니다.",
+                           "action": "전화번호를 선택으로 바꿀까요?", "roles": ["기획"], "evidence": evidence}],
+            ).model_dump()
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            os.environ, {"OPENAI_API_KEY": "test-key", "OPENAI_MODEL": "test-model"}
+        ), patch("ai_review.structured_response", side_effect=respond):
+            client = TestClient(create_app(directory))
+            response = client.post("/api/reviews", json={"documents": documents})
+            self.assertEqual(response.status_code, 201, response.text)
+            outcome = response.json()
+            evidence = outcome["findings"][0]["evidence"]
+            self.assertEqual({ref["document"]: ref["quote"] for ref in evidence}, quotes)
+            folder = Path(directory) / outcome["workspace_id"] / "reviews" / outcome["review_id"]
+            accepted = json.loads((folder / "accepted-result.json").read_text())
+            self.assertEqual(accepted["bundle_sha256"], digest((folder / "bundle.json").read_text()))
+            self.assertEqual(
+                {doc["document"]: doc["sha256"] for doc in accepted["reviewed_documents"]},
+                {doc["id"]: digest(doc["text"]) for doc in documents},
+            )
+            wrong_line = True
+            reply = client.post("/api/reviews", json={"documents": documents})
+            self.assertEqual(reply.status_code, 502)
+            self.assertIn("원문에 없는 근거 위치", reply.json()["detail"])
+
     def test_sdk_call_and_failure_mapping(self):
         from types import SimpleNamespace
         from unittest.mock import MagicMock
@@ -202,14 +255,16 @@ class AICallTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             request = Path(folder) / "REQUEST.md"
             request.write_text("검토 규칙")
-            (Path(folder) / "bundle.json").write_text("{}")
-            parsed = MagicMock()
-            parsed.model_dump.return_value = {"coverage": "partial"}
+            bundle = json.dumps({"review_id": "review-test", "documents": []})
+            (Path(folder) / "bundle.json").write_text(bundle)
+            parsed = ReviewAnalysis(coverage="partial", limitations=["가상 응답"], reviewed_documents=[],
+                                    changes=[], standards=[], findings=[], resolutions=[])
             client = MagicMock()
             client.__enter__.return_value = client
             with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key", "OPENAI_MODEL": "test-model"}), patch("ai_review.OpenAI", return_value=client):
                 client.responses.parse.return_value = SimpleNamespace(status="completed", output_parsed=parsed)
-                self.assertEqual(analyze(request), {"coverage": "partial"})
+                self.assertEqual(analyze(request), {**parsed.model_dump(), "review_id": "review-test",
+                                                    "bundle_sha256": digest(bundle)})
                 self.assertFalse(client.responses.parse.call_args.kwargs["store"])
                 client.responses.parse.return_value = SimpleNamespace(status="incomplete", output_parsed=None)
                 with self.assertRaises(AIError):
