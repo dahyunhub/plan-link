@@ -7,7 +7,7 @@ React에서 회의록과 기획안을 보내면 AI 비교 결과를 기존 Pytho
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-cp .env.example .env
+cp -n .env.example .env
 ```
 
 `.env`에 키와 모델을 입력한 다음 실행합니다. `.env`는 셸에서 읽을 수 있는 형식으로 작성합니다. 프로그램은 환경변수를 읽으며 `.env`를 자동으로 로드하지 않습니다.
