@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Agenda, AgendaPreview } from './Agenda.jsx'
 import { DocPanel } from './DocPanel.jsx'
 import { Apply, Decide, Done } from './DecisionFlow.jsx'
 import { applyEdits, decisionRecord, normalizeText } from './draft.js'
 import { accept, fileTitle, readDocument } from './documentFile.js'
 import { request, review } from './api.js'
+import { demo } from './demo.js'
 import { AppHeader } from './components/AppHeader.jsx'
 import { Button } from './components/Button.jsx'
 import { ScreenHead } from './components/ScreenHead.jsx'
@@ -42,6 +43,10 @@ export default function App() {
   const multiFileInput = useRef(null)
   const nextDocumentId = useRef(0)
   const attaching = Object.values(reading).some(Boolean)
+
+  useEffect(() => {
+    if (demo) loadExamples()
+  }, [])
 
   function run(event) {
     event.preventDefault()
@@ -125,6 +130,7 @@ export default function App() {
     setAgenda([])
     setFilter('')
     go('review')
+    if (demo) loadExamples()
   }
 
   function target(name, text = '') {
@@ -278,7 +284,8 @@ export default function App() {
         <ScreenHead step={1} />
         <h1>지난 회의의 결정이 기획안에 반영됐는지 확인하세요.</h1>
         <p>회의록과 기획안을 붙여넣거나 파일로 올리면, 서로 다르게 적힌 부분을 원문 근거와 함께 찾아 다음 회의 안건으로 정리해요. 여러 사람이 쓴 명세를 함께 넣으면 문서끼리 어긋난 부분도 찾아요.</p>
-        {!session && <Button variant="soft" icon="doc" disabled={!!busy || attaching}
+        {demo && !session && <p className="demo-hint">예시 회의록과 기획안이 들어 있어요. <strong>검토하기</strong>를 눌러 AI가 어떻게 검토하는지 따라가 보세요.</p>}
+        {!session && !demo && <Button variant="soft" icon="doc" disabled={!!busy || attaching}
           loading={busy === '예시 불러오는 중'} onClick={loadExamples}>
           회의록과 기획안 예시 불러오기
         </Button>}
@@ -286,7 +293,7 @@ export default function App() {
       <form onSubmit={run}>
         <div className="docs">
           {documents.map(doc => <DocPanel key={doc.id} doc={doc}
-            locked={!!busy}
+            locked={!!busy || demo}
             onReading={active => setReading(previous => ({ ...previous, [doc.id]: active }))}
             onRemove={!session && !busy && !attaching && !['minutes', 'plan'].includes(doc.id)
               ? () => setDocuments(previous => previous.filter(item => item.id !== doc.id)) : undefined}
@@ -294,7 +301,7 @@ export default function App() {
               ? name => setDocuments(previous => previous.map(item => item.id === doc.id ? { ...item, name } : item)) : undefined}
             onChange={text => setDocuments(previous => previous.map(item => item.id === doc.id ? { ...item, text } : item))} />)}
         </div>
-        {!session && documents.length < 5 && <section className="add-doc row between"
+        {!session && !demo && documents.length < 5 && <section className="add-doc row between"
           onDragOver={event => {
             if (event.dataTransfer.types.includes('Files')) event.preventDefault()
           }}

@@ -1,6 +1,9 @@
+import { demo, demoRequest } from './demo.js'
+
 const origin = (import.meta.env?.VITE_API_ORIGIN ?? '').replace(/\/$/, '')
 
 export async function request(path, { body, token } = {}) {
+  if (demo) return demoRequest(path, body)
   const headers = {}
   const multipart = body instanceof FormData
   if (body && !multipart) headers['Content-Type'] = 'application/json'

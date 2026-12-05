@@ -103,6 +103,16 @@ python3 sync.py --project data/practice restore ai --reason '현재 검토에 �
 
 `retire`는 삭제하지 않고 비교 대상에서만 제외합니다. 관련 쟁점은 자동 해결되지 않습니다. 승인·보류·제외 이후에는 새 `review`로 다시 검토합니다. 문서 ID가 다른 새 문서와 기존 수정본을 자동 추측해 합치지 않습니다.
 
+## 데모 버전 (GitHub Pages)
+
+서버와 AI 키 없이 화면 흐름만 보여주는 데모를 만들 수 있어요. 예시 회의록·기획안을 실제 AI로 검토해 얻은 응답(`frontend/src/demoData.js`)을 서버 대신 사용하고, 입력 문서는 예시로 고정돼요. 재검토 결과는 고른 결정과 반영한 수정에 따라 달라져요.
+
+```bash
+cd frontend && npm run build:demo   # VITE_DEMO=1, base=/plan-link/
+```
+
+`.github/workflows/pages.yml`은 push로는 실행되지 않아요. 저장소 Settings → Pages → Source를 "GitHub Actions"로 바꾼 뒤, Actions 탭에서 직접 실행하면 배포돼요.
+
 ## 결과를 읽는 법
 
 - `status`의 `current`: 현재 비교할 버전. `approved`: 승인 기록이 있는 버전. 둘이 달라도 정상입니다.
