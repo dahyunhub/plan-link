@@ -1,0 +1,142 @@
+import { useRef, useState } from 'react'
+import { DocPanel } from './DocPanel.jsx'
+import { review } from './api.js'
+
+function initialDocuments() {
+  return [
+    { id: 'minutes', role: 'base', name: '지난 회의록', text: '' },
+    { id: 'plan', role: 'target', name: '최신 기획안', text: '' },
+  ]
+}
+
+const kindLabels = {
+  conflict: '불일치',
+  possible_conflict: '충돌 가능성',
+  missing: '반영 누락',
+  unreflected: '승인 미반영',
+  needs_definition: '추가 확인 필요',
+}
+
+export function FindingCard({ finding, documents, children }) {
+  return <article className="card finding">
+    <span className="chip">{kindLabels[finding.kind] ?? finding.kind}</span>
+    <h3>{finding.title}</h3>
+    <p>{finding.detail}</p>
+    <div className="evidence">
+      <h4>원문 근거</h4>
+      {finding.evidence.map(({ document, version, quote }, index) => <blockquote key={index}>
+        <cite>{documents.find(doc => doc.id === document)?.name ?? document} · v{version}</cite>
+        <p>{quote}</p>
+      </blockquote>)}
+    </div>
+    <p className="question">{finding.action}</p>
+    {children}
+  </article>
+}
+
+export default function App() {
+  const [documents, setDocuments] = useState(initialDocuments)
+  const [result, setResult] = useState(null)
+  const [session, setSession] = useState(null)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const resultsHeading = useRef(null)
+  const pending = useRef(false)
+
+  async function run(event) {
+    event.preventDefault()
+    if (pending.current) return
+    setError('')
+    if (documents.some(doc => Array.from(doc.text.trim()).length < 8 || Array.from(doc.text).length > 30000)) {
+      setError('각 문서는 앞뒤 공백을 제외해 8자 이상, 전체 30,000자 이하여야 해요.')
+      return
+    }
+    pending.current = true
+    setBusy('검토 중')
+    try {
+      const response = await review(documents, session)
+      setResult(response)
+      if (!session) setSession({ id: response.workspace_id, token: response.access_token })
+      requestAnimationFrame(() => resultsHeading.current?.focus())
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      pending.current = false
+      setBusy('')
+    }
+  }
+
+  async function loadExamples() {
+    if (pending.current) return
+    pending.current = true
+    setError('')
+    setBusy('예시 불러오는 중')
+    try {
+      const loaded = await Promise.all(initialDocuments().map(async doc => {
+        const response = await fetch(`${import.meta.env.BASE_URL}samples/${doc.id}.md`)
+        if (!response.ok) throw new Error('예시 문서를 불러오지 못했어요.')
+        return { ...doc, text: await response.text() }
+      }))
+      setDocuments(loaded)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      pending.current = false
+      setBusy('')
+    }
+  }
+
+  function reset() {
+    setDocuments(initialDocuments())
+    setResult(null)
+    setSession(null)
+    setError('')
+  }
+
+  const issues = result?.issues ?? []
+  const resolved = issues.filter(issue => issue.status === 'resolved')
+  const recheck = issues.filter(issue => issue.needs_recheck)
+
+  return <>
+    <header><div className="header-inner"><img src={`${import.meta.env.BASE_URL}logo-wordmark.png`} alt="기획이음" /></div></header>
+    <main>
+      <section className="hero">
+        <h1>지난 회의의 결정이 기획안에 반영됐는지 확인하세요.</h1>
+        <p>회의록과 기획안을 붙여넣거나 파일로 올리면, 서로 다르게 적힌 부분을 원문 근거와 함께 찾아요.</p>
+        {!session && <button className="soft" type="button" disabled={!!busy} onClick={loadExamples}>
+          회의록과 기획안 예시 불러오기
+        </button>}
+      </section>
+      <form onSubmit={run}>
+        <div className="docs">
+          {documents.map(doc => <DocPanel key={doc.id} doc={doc}
+            locked={!!busy || (doc.role === 'base' && !!session)}
+            onChange={text => setDocuments(previous => previous.map(item => item.id === doc.id ? { ...item, text } : item))} />)}
+        </div>
+        <div className="actions">
+          {session && <button type="button" disabled={!!busy} onClick={reset}>새 검토</button>}
+          <button className="primary" disabled={!!busy || documents.some(doc => !doc.text.trim())}>
+            {session ? '수정본 검토하기' : '검토하기'}
+          </button>
+        </div>
+        {busy && <p className="card" role="status">{busy}이에요. 잠시 기다려 주세요.</p>}
+        {error && <p className="card error" role="alert">{error}</p>}
+      </form>
+      {result && <section className="results" aria-labelledby="review-results">
+        <h2 id="review-results" ref={resultsHeading} tabIndex={-1}>검토 결과</h2>
+        {result.coverage === 'partial' && <p className="notice">일부 문서만 검토했어요. 전체 반영 여부는 아직 확인할 수 없어요.</p>}
+        {!!result.limitations.length && <ul>{result.limitations.map((message, index) => <li key={index}>{message}</li>)}</ul>}
+        {!!resolved.length && <div className="notice">
+          <h3>해결된 안건 {resolved.length}개</h3>
+          <ul>{resolved.map(issue => <li key={issue.id}>{issue.title}</li>)}</ul>
+        </div>}
+        {!!recheck.length && <div className="notice">
+          <h3>다시 확인할 안건 {recheck.length}개</h3>
+          <ul>{recheck.map(issue => <li key={issue.id}>{issue.title}</li>)}</ul>
+        </div>}
+        {result.findings.map(finding => <FindingCard key={finding.key} finding={finding} documents={documents} />)}
+        {!result.findings.length && <p className="card">이번 검토에서 새로 확인된 안건이 없어요.</p>}
+      </section>}
+    </main>
+  </>
+}
