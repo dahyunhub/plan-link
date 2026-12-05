@@ -1,0 +1,165 @@
+"""Single-process MVP API backed by the existing local Project store."""
+from collections import deque
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import threading
+import time
+import uuid
+
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from ai_review import AIError, analyze
+from review_models import RecheckInput, ReviewInput
+from sync import Project, ROOT, SyncError, atomic_write, json_text
+
+
+class BodyLimit:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        messages = []
+        size = 0
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            size += len(message.get("body", b""))
+            if size > 256000:
+                return await JSONResponse({"detail": "입력 크기가 너무 큽니다."}, 413)(scope, receive, send)
+            messages.append(message)
+            if not message.get("more_body", False):
+                break
+        iterator = iter(messages)
+
+        async def replay():
+            return next(iterator, {"type": "http.disconnect"})
+
+        await self.app(scope, replay, send)
+
+
+def create_app(data_dir=None, reviewer=analyze):
+    app = FastAPI(title="기획이음 검토 API")
+    root = Path(data_dir or os.environ.get("DATA_DIR", ROOT / "data" / "web")).resolve()
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    calls = deque()
+    gate = threading.Lock()
+    max_calls = int(os.environ.get("MAX_CALLS_PER_HOUR", "30"))
+    app.add_middleware(BodyLimit)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=os.environ.get("FRONTEND_ORIGINS", "http://localhost:5173").split(","),
+        allow_methods=["GET", "POST"], allow_headers=["Content-Type", "Authorization"],
+    )
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_input(request, error):
+        # Pydantic's default errors include the submitted document text.
+        return JSONResponse({"detail": "회의록과 기획안은 공백을 제외한 8자 이상, 각 30,000자 이하여야 합니다."}, 422)
+
+    @contextmanager
+    def admission():
+        if not gate.acquire(blocking=False):
+            raise HTTPException(409, "다른 검토가 진행 중입니다. 잠시 후 다시 시도해 주세요.")
+        try:
+            # Keep the same limit across processes sharing this data directory.
+            with (root / ".api-lock").open("a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise HTTPException(409, "다른 검토가 진행 중입니다.")
+                now = time.monotonic()
+                while calls and calls[0] <= now - 3600:
+                    calls.popleft()
+                if len(calls) >= max_calls:
+                    raise HTTPException(429, "서버의 시간당 검토 한도에 도달했습니다.")
+                calls.append(now)
+                yield
+        finally:
+            gate.release()
+
+    def authorize(workspace_id, authorization):
+        if not isinstance(workspace_id, str) or len(workspace_id) != 32 or any(c not in "0123456789abcdef" for c in workspace_id):
+            raise HTTPException(404, "검토 공간을 찾을 수 없습니다.")
+        folder = root / workspace_id
+        meta = folder / "access.json"
+        if not meta.exists():
+            raise HTTPException(404, "검토 공간을 찾을 수 없습니다.")
+        token = authorization.removeprefix("Bearer ") if authorization else ""
+        expected = json.loads(meta.read_text())["token_hash"]
+        if not token or not secrets.compare_digest(hashlib.sha256(token.encode()).hexdigest(), expected):
+            raise HTTPException(404, "검토 공간을 찾을 수 없습니다.")
+        return Project(folder)
+
+    def add_document(project, doc_id, text, title):
+        if len(text.strip()) < 8:
+            raise HTTPException(422, "문서는 공백을 제외한 8자 이상이어야 합니다.")
+        source = project.path / (doc_id + ".txt")
+        atomic_write(source, text)
+        project.add(doc_id, source, title=title, role="서비스 기획자")
+
+    def run_review(project):
+        info = project.review()
+        try:
+            result = reviewer(info["request"])
+            atomic_write(Path(info["result_path"]), json_text(result))
+            project.apply(info["result_path"])
+        except AIError as error:
+            raise HTTPException(error.status, str(error)) from error
+        except (SyncError, ValueError, KeyError, TypeError) as error:
+            raise HTTPException(502, "AI 결과가 원문·버전 검증을 통과하지 못했습니다. 다시 검토해 주세요.") from error
+        return output(project, info["review_id"])
+
+    def output(project, review_id):
+        folder = project.path / "reviews" / review_id
+        result = json.loads((folder / "accepted-result.json").read_text())
+        with project.locked() as state:
+            issues = list(state["issues"].values())
+        return {"workspace_id": project.path.name, "review_id": review_id,
+                "coverage": result["coverage"], "limitations": result["limitations"],
+                "findings": result["findings"], "resolutions": result["resolutions"],
+                "issues": issues, "changes": result["changes"]}
+
+    @app.get("/api/health")
+    def health():
+        return {"status": "ok", "ai_configured": bool(os.environ.get("OPENAI_API_KEY") and os.environ.get("OPENAI_MODEL"))}
+
+    @app.post("/api/reviews", status_code=201)
+    def review(body: ReviewInput):
+        with admission():
+            workspace_id = uuid.uuid4().hex
+            project = Project(root / workspace_id)
+            project.init("회의록·기획안 검토")
+            token = secrets.token_urlsafe(32)
+            atomic_write(project.path / "access.json", json_text({"token_hash": hashlib.sha256(token.encode()).hexdigest()}))
+            try:
+                add_document(project, "minutes", body.minutes, "지난 회의록")
+                add_document(project, "plan", body.plan, "최신 기획안")
+                result = run_review(project)
+            except Exception:
+                shutil.rmtree(project.path)
+                raise
+            return {**result, "access_token": token}
+
+    @app.post("/api/reviews/{workspace_id}/recheck")
+    def recheck(workspace_id: str, body: RecheckInput, authorization: str | None = Header(default=None)):
+        project = authorize(workspace_id, authorization)
+        with admission():
+            add_document(project, "plan", body.plan, "최신 기획안")
+            return run_review(project)
+
+    return app
+
+
+app = create_app()
