@@ -3,6 +3,7 @@ import { Agenda, AgendaPreview } from './Agenda.jsx'
 import { DocPanel } from './DocPanel.jsx'
 import { Apply, Decide, Done } from './DecisionFlow.jsx'
 import { applyEdits, decisionRecord, normalizeText } from './draft.js'
+import { accept, fileTitle, readDocument } from './documentFile.js'
 import { request, review } from './api.js'
 
 function initialDocuments() {
@@ -64,10 +65,14 @@ export default function App() {
   const [draft, setDraft] = useState(null)
   const [accepted, setAccepted] = useState([])
   const [summary, setSummary] = useState(null)
+  const [reading, setReading] = useState({})
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const resultsHeading = useRef(null)
   const pending = useRef(false)
+  const multiFileInput = useRef(null)
+  const nextDocumentId = useRef(0)
+  const attaching = Object.values(reading).some(Boolean)
 
   function run(event) {
     event.preventDefault()
@@ -75,7 +80,7 @@ export default function App() {
   }
 
   async function runReview(input, record) {
-    if (pending.current) return
+    if (pending.current || attaching) return
     setError('')
     const submitted = input.map(doc => ({ ...doc, name: doc.name.trim(), text: normalizeText(doc.text) }))
     if (submitted.some(doc => Array.from(doc.text.trim()).length < 8 || Array.from(doc.text).length > 30000)) {
@@ -115,7 +120,7 @@ export default function App() {
   }
 
   async function loadExamples() {
-    if (pending.current) return
+    if (pending.current || attaching) return
     pending.current = true
     setError('')
     setBusy('예시 불러오는 중')
@@ -136,6 +141,7 @@ export default function App() {
 
   function reset(reuse = false) {
     setDocuments(reuse ? documents : initialDocuments())
+    setReading({})
     setReviewedDocs([])
     setOptions({})
     setDecisions({})
@@ -148,13 +154,45 @@ export default function App() {
     go('review')
   }
 
+  function target(name, text = '') {
+    nextDocumentId.current += 1
+    return { id: `target-${nextDocumentId.current}`, role: 'target', name, text }
+  }
+
   function addDocument() {
+    const doc = target(`검토할 문서 ${documents.length}`)
     setDocuments(previous => {
       if (previous.length >= 5) return previous
-      return [...previous, {
-        id: crypto.randomUUID(), role: 'target', name: `검토할 문서 ${previous.length}`, text: '',
-      }]
+      return [...previous, doc]
     })
+  }
+
+  async function attachDocuments(list) {
+    if (pending.current || attaching || session) return
+    const files = Array.from(list)
+    if (!files.length) return
+    const available = 5 - documents.length
+    pending.current = true
+    setBusy('파일 읽는 중')
+    setError('')
+    const errors = []
+    const added = []
+    try {
+      for (const file of files.slice(0, available)) {
+        try {
+          const text = await readDocument(file)
+          added.push(target(fileTitle(file), text))
+        } catch (err) {
+          errors.push(`${file.name} · ${err.message}`)
+        }
+      }
+      if (files.length > available) errors.push('문서 개수 제한으로 일부 파일을 추가하지 못했어요.')
+      setDocuments(previous => [...previous, ...added])
+      setError(errors.join('\n'))
+    } finally {
+      pending.current = false
+      setBusy('')
+    }
   }
 
   function go(next) {
@@ -255,7 +293,7 @@ export default function App() {
       <section className="hero">
         <h1>지난 회의의 결정이 기획안에 반영됐는지 확인하세요.</h1>
         <p>회의록과 기획안을 붙여넣거나 파일로 올리면, 서로 다르게 적힌 부분을 원문 근거와 함께 찾아요.</p>
-        {!session && <button className="soft" type="button" disabled={!!busy} onClick={loadExamples}>
+        {!session && <button className="soft" type="button" disabled={!!busy || attaching} onClick={loadExamples}>
           회의록과 기획안 예시 불러오기
         </button>}
       </section>
@@ -263,19 +301,34 @@ export default function App() {
         <div className="docs">
           {documents.map(doc => <DocPanel key={doc.id} doc={doc}
             locked={!!busy}
-            onRemove={!session && !busy && !['minutes', 'plan'].includes(doc.id)
+            onReading={active => setReading(previous => ({ ...previous, [doc.id]: active }))}
+            onRemove={!session && !busy && !attaching && !['minutes', 'plan'].includes(doc.id)
               ? () => setDocuments(previous => previous.filter(item => item.id !== doc.id)) : undefined}
             onRename={!session && !busy && !['minutes', 'plan'].includes(doc.id)
               ? name => setDocuments(previous => previous.map(item => item.id === doc.id ? { ...item, name } : item)) : undefined}
             onChange={text => setDocuments(previous => previous.map(item => item.id === doc.id ? { ...item, text } : item))} />)}
         </div>
-        {!session && documents.length < 5 && <section className="add-doc row between">
-          <div><strong>검토할 문서 추가</strong><p className="muted">기획안과 명세를 최대 4개까지 함께 검토할 수 있어요.</p></div>
-          <button type="button" disabled={!!busy} onClick={addDocument}>+ 입력칸 추가</button>
+        {!session && documents.length < 5 && <section className="add-doc row between"
+          onDragOver={event => {
+            if (event.dataTransfer.types.includes('Files')) event.preventDefault()
+          }}
+          onDrop={event => {
+            event.preventDefault()
+            attachDocuments(event.dataTransfer.files)
+          }}>
+          <div><strong>검토할 문서 추가</strong><p className="muted">기획안과 명세를 최대 4개까지 검토할 수 있어요.</p></div>
+          <div className="row">
+            <button type="button" disabled={!!busy || attaching} onClick={addDocument}>+ 입력칸 추가</button>
+            <button type="button" disabled={!!busy || attaching} onClick={() => multiFileInput.current.click()}>파일 여러 개 첨부</button>
+            <input type="file" ref={multiFileInput} multiple hidden accept={accept} onChange={event => {
+              attachDocuments(event.target.files)
+              event.target.value = ''
+            }} />
+          </div>
         </section>}
         <div className="actions">
-          {session && <button type="button" disabled={!!busy} onClick={() => reset()}>새 검토</button>}
-          <button className="primary" disabled={!!busy || documents.some(doc => !doc.text.trim() || !doc.name.trim())}>
+          {session && <button type="button" disabled={!!busy || attaching} onClick={() => reset()}>새 검토</button>}
+          <button className="primary" disabled={!!busy || attaching || documents.some(doc => !doc.text.trim() || !doc.name.trim())}>
             {session ? '수정본 검토하기' : '검토하기'}
           </button>
         </div>
@@ -311,7 +364,7 @@ export default function App() {
         {filter && result.findings.length > 0 && !result.findings.some(item => item.evidence.some(ref => ref.document === filter)) && <p className="card">이 문서를 근거로 한 안건이 없어요.</p>}
         {!result.findings.length && <p className="card">이번 검토에서 새로 확인된 안건이 없어요.</p>}
         </div>
-        <AgendaPreview items={agenda} disabled={!!busy} onOpen={() => go('agenda')} />
+        <AgendaPreview items={agenda} disabled={!!busy || attaching} onOpen={() => go('agenda')} />
         </div>
       </section>}
       </>}

@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react'
 
-const maxBytes = 10 * 1024 * 1024
+import { accept, fileTitle, readDocument } from './documentFile.js'
 
-export function DocPanel({ doc, locked, onChange, onRemove, onRename }) {
+export function DocPanel({ doc, locked, onChange, onRemove, onRename, onReading }) {
   const dialog = useRef(null)
   const input = useRef(null)
   const operation = useRef(0)
@@ -14,6 +14,7 @@ export function DocPanel({ doc, locked, onChange, onRemove, onRename }) {
   function changeText(text) {
     operation.current += 1
     setReading(false)
+    onReading(false)
     setFile('')
     setError('')
     onChange(text)
@@ -24,23 +25,20 @@ export function DocPanel({ doc, locked, onChange, onRemove, onRename }) {
     const current = ++operation.current
     setError('')
     setReading(true)
+    onReading(true)
     try {
-      if (picked.size > maxBytes) throw new Error('10MB 이하 파일만 올릴 수 있어요.')
-      if (!/\.(md|markdown|txt)$/i.test(picked.name)) {
-        throw new Error('MD 또는 TXT 파일을 올리거나 문서 내용을 붙여넣어 주세요.')
-      }
-      const text = await picked.text()
+      const text = await readDocument(picked)
       if (operation.current !== current) return
-      if (!text.trim()) throw new Error('파일에서 읽을 수 있는 글자를 찾지 못했어요.')
       onChange(text)
       setFile(picked.name)
-      if (onRename && /^검토할 문서 \d+$/.test(doc.name)) {
-        onRename(picked.name.replace(/\.[^.]+$/, '').slice(0, 120))
-      }
+      if (onRename && /^검토할 문서 \d+$/.test(doc.name)) onRename(fileTitle(picked))
     } catch (err) {
       if (operation.current === current) setError(err.message)
     } finally {
-      if (operation.current === current) setReading(false)
+      if (operation.current === current) {
+        setReading(false)
+        onReading(false)
+      }
     }
   }
 
@@ -77,7 +75,7 @@ export function DocPanel({ doc, locked, onChange, onRemove, onRename }) {
       <button type="button" disabled={locked || reading} onClick={() => input.current.click()}>파일 첨부</button>
       <span className="muted">{Array.from(doc.text).length.toLocaleString()} / 30,000자</span>
     </div>
-    <input ref={input} type="file" hidden accept=".md,.markdown,.txt"
+    <input ref={input} type="file" hidden accept={accept}
       onChange={event => {
         attach(event.target.files[0])
         event.target.value = ''

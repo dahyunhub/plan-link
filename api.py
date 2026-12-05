@@ -12,13 +12,14 @@ import threading
 import time
 import uuid
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from ai_review import AIError, analyze, structured_response
 from drafting import DraftInput, OptionsInput, generate_draft, generate_options
+from extract_text import ExtractionError, MAX_UPLOAD_BYTES, extract_text
 from review_models import DocumentSet, RecheckInput, ReviewInput
 from sync import Project, ROOT, SyncError, atomic_write, json_text
 
@@ -32,12 +33,13 @@ class BodyLimit:
             return await self.app(scope, receive, send)
         messages = []
         size = 0
+        limit = MAX_UPLOAD_BYTES + 65536 if scope["path"] == "/api/extract-text" else 256000
         while True:
             message = await receive()
             if message["type"] == "http.disconnect":
                 return
             size += len(message.get("body", b""))
-            if size > 256000:
+            if size > limit:
                 return await JSONResponse({"detail": "입력 크기가 너무 큽니다."}, 413)(scope, receive, send)
             messages.append(message)
             if not message.get("more_body", False):
@@ -56,6 +58,7 @@ def create_app(data_dir=None, reviewer=analyze, generate=structured_response):
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     calls = deque()
     gate = threading.Lock()
+    extraction_gate = threading.Lock()
     max_calls = int(os.environ.get("MAX_CALLS_PER_HOUR", "30"))
     app.add_middleware(BodyLimit)
     app.add_middleware(
@@ -67,6 +70,8 @@ def create_app(data_dir=None, reviewer=analyze, generate=structured_response):
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request, error):
         # Pydantic's default errors include the submitted document text.
+        if request.url.path == "/api/extract-text":
+            return JSONResponse({"detail": "추출할 파일을 첨부해 주세요."}, 422)
         if request.url.path.endswith(("/decision-options", "/draft-edits")):
             return JSONResponse({"detail": "선택한 안건과 결정 입력을 확인해 주세요."}, 422)
         return JSONResponse({"detail": "기준 문서 1개와 검토 문서 1~4개가 필요합니다. 문서 이름과 길이(8~30,000자)를 확인해 주세요."}, 422)
@@ -180,6 +185,17 @@ def create_app(data_dir=None, reviewer=analyze, generate=structured_response):
                 raise HTTPException(error.status, str(error)) from error
             except (SyncError, ValueError) as error:
                 raise HTTPException(502, "수정안을 검증하지 못했어요. 다시 시도해 주세요.") from error
+
+    @app.post("/api/extract-text")
+    def extract(file: UploadFile = File()):
+        if not extraction_gate.acquire(blocking=False):
+            raise HTTPException(409, "다른 파일을 읽고 있어요. 잠시 후 다시 시도해 주세요.")
+        try:
+            return {"text": extract_text(file.filename or "", file.file.read(MAX_UPLOAD_BYTES + 1))}
+        except ExtractionError as error:
+            raise HTTPException(error.status, str(error)) from error
+        finally:
+            extraction_gate.release()
 
     @app.get("/api/health")
     def health():

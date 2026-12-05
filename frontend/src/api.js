@@ -2,14 +2,15 @@ const origin = (import.meta.env?.VITE_API_ORIGIN ?? '').replace(/\/$/, '')
 
 export async function request(path, { body, token } = {}) {
   const headers = {}
-  if (body) headers['Content-Type'] = 'application/json'
+  const multipart = body instanceof FormData
+  if (body && !multipart) headers['Content-Type'] = 'application/json'
   if (token) headers.Authorization = `Bearer ${token}`
   let response
   try {
     response = await fetch(`${origin}/api${path}`, {
       method: body ? 'POST' : 'GET',
       headers,
-      body: body && JSON.stringify(body),
+      body: multipart ? body : body && JSON.stringify(body),
     })
   } catch {
     throw new Error('검토 서버에 연결할 수 없어요. 연결을 확인하고 다시 시도해 주세요.')

@@ -125,3 +125,4 @@ fieldset legend { padding-inline: 8px; font-size: 19px; font-weight: 750; overfl
 .diff > div + div { background: var(--soft); }
 .diff pre, .record { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 520px) { .diff { grid-template-columns: 1fr; } }
+.error { white-space: pre-line; }
