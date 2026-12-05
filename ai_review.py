@@ -24,6 +24,8 @@ def analyze(request_path):
     instructions = (ROOT / "REVIEW_RULES.md").read_text(encoding="utf-8")
     request = Path(request_path).read_text(encoding="utf-8")
     bundle = (folder / "bundle.json").read_text(encoding="utf-8")
+    if len(bundle.encode("utf-8")) > 240000:
+        raise AIError("누적 검토 자료가 너무 큽니다. 문서 길이를 줄이거나 새 검토를 시작해 주세요.", 413)
     try:
         with OpenAI(api_key=key, timeout=60, max_retries=0) as client:
             response = client.responses.parse(
@@ -37,7 +39,7 @@ def analyze(request_path):
     except APITimeoutError as error:
         raise AIError("AI 검토 시간이 초과됐습니다. 다시 시도해 주세요.", 504) from error
     except APIError as error:
-        status = 503 if error.status_code == 429 else 502
+        status = 503 if getattr(error, "status_code", None) == 429 else 502
         raise AIError("AI 서비스 호출에 실패했습니다. 잠시 후 다시 시도해 주세요.", status) from error
     except (ValidationError, ValueError) as error:
         raise AIError("AI 결과 형식을 확인할 수 없습니다.") from error

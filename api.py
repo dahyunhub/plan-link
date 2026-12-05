@@ -73,7 +73,7 @@ def create_app(data_dir=None, reviewer=analyze):
         if not gate.acquire(blocking=False):
             raise HTTPException(409, "다른 검토가 진행 중입니다. 잠시 후 다시 시도해 주세요.")
         try:
-            # Keep the same limit across processes sharing this data directory.
+            # Serialize writes across processes; hourly quota assumes one server process.
             with (root / ".api-lock").open("a") as lock:
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

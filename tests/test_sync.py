@@ -79,6 +79,17 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(self.state()["revision"], before)
         self.apply(info, result)
 
+    def test_missing_candidate_requires_current_related_scope(self):
+        info, bundle, result = self.review()
+        result["findings"][0]["kind"] = "missing"
+        self.apply(info, result)
+        self.add("auth", "REQ: 계정 상태 검사를 포함한 조회 정책을 갱신한다.")
+        info, bundle, result = self.review()
+        result["findings"][0]["kind"] = "missing"
+        result["findings"][0]["evidence"][0].update(version=1, quote="REQ: 비활성 계정은 데이터 조회를 차단한다.")
+        with self.assertRaises(SyncError):
+            self.apply(info, result)
+
     def test_requires_two_active_documents(self):
         self.project.activity("ai", False, "검토에서 제외")
         with self.assertRaises(SyncError):

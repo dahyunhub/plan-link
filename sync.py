@@ -308,7 +308,7 @@ class Project:
             if not isinstance(roles, list) or not roles or any(not isinstance(r, str) or not r.strip() for r in roles):
                 raise SyncError("확인할 roles가 필요합니다. 추론이면 역할명에 추론을 명시하세요.")
             self.evidence(finding.get("evidence"), bundle,
-                          current_only=finding["kind"] in ("conflict", "possible_conflict"))
+                          current_only=finding["kind"] in ("conflict", "possible_conflict", "missing"))
             refs = finding["evidence"]
             if not {r["document"] for r in refs} <= reviewed_ids:
                 raise SyncError("읽지 않은 문서를 근거로 삼을 수 없습니다.")
