@@ -108,3 +108,20 @@ dialog textarea { margin-top: 14px; min-height: min(58vh, 460px); }
 
 .add-doc { margin-top: 20px; padding: 14px 16px; border: 1px dashed #d6d3d1; border-radius: 14px; }
 .doc-name { width: 100%; padding: 6px 8px; font: inherit; font-size: 18px; font-weight: 700; border: 1px solid var(--border); border-radius: 8px; }
+
+.stepper { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 0; margin: 24px 0 0; list-style: none; color: var(--muted); }
+.stepper li { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.stepper li span { display: grid; place-items: center; width: 25px; height: 25px; background: #f0efed; border-radius: 50%; }
+.stepper li[aria-current] { font-weight: 750; color: var(--accent-text); }
+.stepper li[aria-current] span { color: white; background: var(--accent); }
+fieldset { margin: 0; min-inline-size: 0; }
+fieldset legend { padding-inline: 8px; font-size: 19px; font-weight: 750; overflow-wrap: anywhere; }
+.option { display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px; }
+.option input { accent-color: var(--accent); margin: 5px 0 0; }
+.option small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.change { border-top: 1px solid var(--border); padding-top: 14px; }
+.diff { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.diff > div { padding: 12px; background: #f5f5f4; border-radius: 10px; }
+.diff > div + div { background: var(--soft); }
+.diff pre, .record { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 520px) { .diff { grid-template-columns: 1fr; } }

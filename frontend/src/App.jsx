@@ -1,13 +1,29 @@
 import { useRef, useState } from 'react'
 import { Agenda, AgendaPreview } from './Agenda.jsx'
 import { DocPanel } from './DocPanel.jsx'
-import { review } from './api.js'
+import { Apply, Decide, Done } from './DecisionFlow.jsx'
+import { applyEdits, decisionRecord, normalizeText } from './draft.js'
+import { request, review } from './api.js'
 
 function initialDocuments() {
   return [
     { id: 'minutes', role: 'base', name: '지난 회의록', text: '' },
     { id: 'plan', role: 'target', name: '최신 기획안', text: '' },
   ]
+}
+
+const steps = [
+  ['review', '검토'], ['agenda', '안건 정리'], ['decide', '결정 입력'],
+  ['apply', '수정안 확인'], ['done', '마무리'],
+]
+
+function Stepper({ screen }) {
+  const current = steps.findIndex(([id]) => id === screen)
+  return <ol className="stepper" aria-label="진행 단계">
+    {steps.map(([id, label], index) => <li key={id} aria-current={id === screen ? 'step' : undefined}>
+      <span>{index < current ? '✓' : index + 1}</span>{label}
+    </li>)}
+  </ol>
 }
 
 const kindLabels = {
@@ -42,30 +58,54 @@ export default function App() {
   const [screen, setScreen] = useState('review')
   const [filter, setFilter] = useState('')
   const [agenda, setAgenda] = useState([])
+  const [reviewedDocs, setReviewedDocs] = useState([])
+  const [decisions, setDecisions] = useState({})
+  const [options, setOptions] = useState({})
+  const [draft, setDraft] = useState(null)
+  const [accepted, setAccepted] = useState([])
+  const [summary, setSummary] = useState(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const resultsHeading = useRef(null)
   const pending = useRef(false)
 
-  async function run(event) {
+  function run(event) {
     event.preventDefault()
+    runReview(documents)
+  }
+
+  async function runReview(input, record) {
     if (pending.current) return
     setError('')
-    if (documents.some(doc => Array.from(doc.text.trim()).length < 8 || Array.from(doc.text).length > 30000)) {
+    const submitted = input.map(doc => ({ ...doc, name: doc.name.trim(), text: normalizeText(doc.text) }))
+    if (submitted.some(doc => Array.from(doc.text.trim()).length < 8 || Array.from(doc.text).length > 30000)) {
       setError('각 문서는 앞뒤 공백을 제외해 8자 이상, 전체 30,000자 이하여야 해요.')
       return
     }
     pending.current = true
     setBusy('검토 중')
     try {
-      const response = await review(documents, session)
+      const response = await review(submitted, session)
+      setDocuments(submitted)
+      setReviewedDocs(submitted)
       setResult(response)
+      setOptions({})
+      setDecisions({})
       const findings = new Map(response.findings.map(item => [item.key, item]))
       setAgenda(previous => previous.filter(item => findings.has(item.key)).map(item => ({
         ...findings.get(item.key), question: item.question,
       })))
       if (!session) setSession({ id: response.workspace_id, token: response.access_token })
-      requestAnimationFrame(() => resultsHeading.current?.focus())
+      if (record) {
+        setSummary({
+          result: response,
+          record,
+          files: submitted.filter((doc, index) => doc.text !== reviewedDocs[index]?.text),
+        })
+        go('done')
+      } else {
+        requestAnimationFrame(() => resultsHeading.current?.focus())
+      }
     } catch (err) {
       setError(err.message)
     } finally {
@@ -94,13 +134,18 @@ export default function App() {
     }
   }
 
-  function reset() {
-    setDocuments(initialDocuments())
+  function reset(reuse = false) {
+    setDocuments(reuse ? documents : initialDocuments())
+    setReviewedDocs([])
+    setOptions({})
+    setDecisions({})
+    setDraft(null)
+    setSummary(null)
     setResult(null)
     setSession(null)
     setAgenda([])
     setFilter('')
-    setError('')
+    go('review')
   }
 
   function addDocument() {
@@ -113,6 +158,7 @@ export default function App() {
   }
 
   function go(next) {
+    setError('')
     setScreen(next)
     window.scrollTo(0, 0)
   }
@@ -123,6 +169,66 @@ export default function App() {
       : [...previous, { ...finding, question: finding.action }])
   }
 
+  async function generateOptions() {
+    if (pending.current) return
+    pending.current = true
+    setError('')
+    setBusy('결정 보기 만드는 중')
+    try {
+      const response = await request(`/reviews/${session.id}/decision-options`, {
+        token: session.token,
+        body: { review_id: result.review_id, findings: agenda.map(item => item.key) },
+      })
+      setOptions(Object.fromEntries(response.items.map(item => [item.finding, item.options])))
+      setDecisions(previous => Object.fromEntries(Object.entries(previous).filter(([key, decision]) =>
+        decision.kind !== 'option' || response.items.some(item => item.finding === key &&
+          item.options.some(option => option.label === decision.text)))))
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      pending.current = false
+      setBusy('')
+    }
+  }
+
+  async function generateDraft() {
+    if (pending.current) return
+    const chosen = agenda.flatMap(item => {
+      const decision = decisions[item.key]
+      return decision?.text.trim() ? [{ finding: item.key, text: decision.text.trim() }] : []
+    })
+    go('apply')
+    setDraft(null)
+    setAccepted([])
+    if (!chosen.length) {
+      setDraft({ edits: [], notes: [] })
+      return
+    }
+    pending.current = true
+    setBusy('수정안 만드는 중')
+    try {
+      const response = await request(`/reviews/${session.id}/draft-edits`, {
+        token: session.token, body: { review_id: result.review_id, decisions: chosen },
+      })
+      setDraft(response)
+      setAccepted(response.edits.map(() => true))
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      pending.current = false
+      setBusy('')
+    }
+  }
+
+  function applyAndRecheck(edits) {
+    try {
+      runReview(applyEdits(reviewedDocs, edits), decisionRecord(agenda, decisions))
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const dirty = documents.some((doc, index) => normalizeText(doc.text) !== reviewedDocs[index]?.text)
   const issues = result?.issues ?? []
   const resolved = issues.filter(issue => issue.status === 'resolved')
   const recheck = issues.filter(issue => issue.needs_recheck)
@@ -130,7 +236,22 @@ export default function App() {
   return <>
     <header><div className="header-inner"><img src={`${import.meta.env.BASE_URL}logo-wordmark.png`} alt="기획이음" /></div></header>
     <main>
-      {screen === 'agenda' ? <Agenda items={agenda} onChange={setAgenda} onBack={() => go('review')} /> : <>
+      <Stepper screen={screen} />
+      {screen === 'agenda' && <Agenda items={agenda} onChange={setAgenda} onBack={() => go('review')}
+        onDecide={dirty ? undefined : () => go('decide')} needsReview={dirty} />}
+      {screen === 'decide' && <Decide agenda={agenda} decisions={decisions} options={options} busy={busy} error={error}
+        onChoose={(key, value) => setDecisions(previous => ({ ...previous, [key]: value }))}
+        onOptions={generateOptions} onDraft={generateDraft} onBack={() => go('agenda')} />}
+      {screen === 'apply' && <Apply agenda={agenda} documents={reviewedDocs} draft={draft} accepted={accepted}
+        busy={busy} error={error} onBack={() => go('decide')} onRetry={generateDraft} onApply={applyAndRecheck}
+        onAccept={(index, value) => setAccepted(previous => previous.map((item, current) => current === index ? value : item))}
+        onFinish={() => {
+          setSummary({ result, files: [], record: decisionRecord(agenda, decisions) })
+          go('done')
+        }} />}
+      {screen === 'done' && <Done summary={summary} onBack={() => go('review')}
+        onNew={() => reset()} onReuse={() => reset(true)} />}
+      {screen === 'review' && <>
       <section className="hero">
         <h1>지난 회의의 결정이 기획안에 반영됐는지 확인하세요.</h1>
         <p>회의록과 기획안을 붙여넣거나 파일로 올리면, 서로 다르게 적힌 부분을 원문 근거와 함께 찾아요.</p>
@@ -153,7 +274,7 @@ export default function App() {
           <button type="button" disabled={!!busy} onClick={addDocument}>+ 입력칸 추가</button>
         </section>}
         <div className="actions">
-          {session && <button type="button" disabled={!!busy} onClick={reset}>새 검토</button>}
+          {session && <button type="button" disabled={!!busy} onClick={() => reset()}>새 검토</button>}
           <button className="primary" disabled={!!busy || documents.some(doc => !doc.text.trim() || !doc.name.trim())}>
             {session ? '수정본 검토하기' : '검토하기'}
           </button>
@@ -183,14 +304,14 @@ export default function App() {
         {result.findings.filter(finding => !filter || finding.evidence.some(ref => ref.document === filter)).map(finding => {
           const selected = agenda.some(item => item.key === finding.key)
           return <FindingCard key={finding.key} finding={finding} documents={documents}>
-            <button className={selected ? 'soft' : ''} type="button" aria-pressed={selected}
+            <button className={selected ? 'soft' : ''} type="button" aria-pressed={selected} disabled={!!busy}
               onClick={() => toggle(finding)}>{selected ? '회의 안건에서 빼기' : '회의 안건에 담기'}</button>
           </FindingCard>
         })}
         {filter && result.findings.length > 0 && !result.findings.some(item => item.evidence.some(ref => ref.document === filter)) && <p className="card">이 문서를 근거로 한 안건이 없어요.</p>}
         {!result.findings.length && <p className="card">이번 검토에서 새로 확인된 안건이 없어요.</p>}
         </div>
-        <AgendaPreview items={agenda} onOpen={() => go('agenda')} />
+        <AgendaPreview items={agenda} disabled={!!busy} onOpen={() => go('agenda')} />
         </div>
       </section>}
       </>}

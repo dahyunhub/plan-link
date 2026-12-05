@@ -17,7 +17,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from ai_review import AIError, analyze
+from ai_review import AIError, analyze, structured_response
+from drafting import DraftInput, OptionsInput, generate_draft, generate_options
 from review_models import DocumentSet, RecheckInput, ReviewInput
 from sync import Project, ROOT, SyncError, atomic_write, json_text
 
@@ -49,7 +50,7 @@ class BodyLimit:
         await self.app(scope, replay, send)
 
 
-def create_app(data_dir=None, reviewer=analyze):
+def create_app(data_dir=None, reviewer=analyze, generate=structured_response):
     app = FastAPI(title="기획이음 검토 API")
     root = Path(data_dir or os.environ.get("DATA_DIR", ROOT / "data" / "web")).resolve()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -66,6 +67,8 @@ def create_app(data_dir=None, reviewer=analyze):
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request, error):
         # Pydantic's default errors include the submitted document text.
+        if request.url.path.endswith(("/decision-options", "/draft-edits")):
+            return JSONResponse({"detail": "선택한 안건과 결정 입력을 확인해 주세요."}, 422)
         return JSONResponse({"detail": "기준 문서 1개와 검토 문서 1~4개가 필요합니다. 문서 이름과 길이(8~30,000자)를 확인해 주세요."}, 422)
 
     @contextmanager
@@ -132,6 +135,51 @@ def create_app(data_dir=None, reviewer=analyze):
                 "coverage": result["coverage"], "limitations": result["limitations"],
                 "findings": result["findings"], "resolutions": result["resolutions"],
                 "issues": issues, "changes": result["changes"]}
+
+    def drafting_context(project, review_id, keys):
+        with project.locked() as state:
+            if (not state["applied_reviews"] or state["applied_reviews"][-1] != review_id
+                    or state["last_review_revision"] != state["revision"]):
+                raise HTTPException(409, "최신 검토 결과에서 다시 시도해 주세요.")
+            documents = [
+                {"id": doc["id"], "name": doc["title"],
+                 "role": "base" if doc["role"] == roles["base"] or
+                                   (doc["id"] == "minutes" and doc["role"] == "서비스 기획자") else "target",
+                 "text": project.content(doc, doc["current"])}
+                for doc in state["documents"].values() if doc["active"]
+            ]
+        result = json.loads((project.path / "reviews" / review_id / "accepted-result.json").read_text())
+        findings = {finding["key"]: finding for finding in result["findings"]}
+        if len(set(keys)) != len(keys) or any(key not in findings for key in keys):
+            raise HTTPException(422, "이번 검토에서 확인한 안건을 한 번씩 선택해 주세요.")
+        return documents, [findings[key] for key in keys]
+
+    @app.post("/api/reviews/{workspace_id}/decision-options")
+    def decision_options(workspace_id: str, body: OptionsInput, authorization: str | None = Header(default=None)):
+        project = authorize(workspace_id, authorization)
+        with admission():
+            try:
+                documents, findings = drafting_context(project, body.review_id, body.findings)
+                return generate_options(generate, documents, findings)
+            except AIError as error:
+                raise HTTPException(error.status, str(error)) from error
+            except (SyncError, ValueError) as error:
+                raise HTTPException(502, "결정 보기를 검증하지 못했어요. 다시 시도해 주세요.") from error
+
+    @app.post("/api/reviews/{workspace_id}/draft-edits")
+    def draft_edits(workspace_id: str, body: DraftInput, authorization: str | None = Header(default=None)):
+        project = authorize(workspace_id, authorization)
+        decisions = [{"finding": decision.finding, "text": decision.text.strip()} for decision in body.decisions]
+        if any(not decision["text"] for decision in decisions):
+            raise HTTPException(422, "결정 내용을 입력해 주세요.")
+        with admission():
+            try:
+                documents, findings = drafting_context(project, body.review_id, [d["finding"] for d in decisions])
+                return generate_draft(generate, documents, findings, decisions)
+            except AIError as error:
+                raise HTTPException(error.status, str(error)) from error
+            except (SyncError, ValueError) as error:
+                raise HTTPException(502, "수정안을 검증하지 못했어요. 다시 시도해 주세요.") from error
 
     @app.get("/api/health")
     def health():

@@ -80,6 +80,17 @@ set +a
 
 기준 문서 1개와 검토 문서 1~4개를 보냅니다. 같은 공간을 재검토할 때 전체 문서 배열의 ID·이름·역할을 유지하고 내용만 고칩니다. 기준 문서의 변경도 같은 이력에 추가됩니다. 기존 두 문서 형식으로 시작한 검토 공간은 기존 형식으로 재검토합니다.
 
+### 결정 보기와 수정안
+
+두 요청 모두 같은 검토 공간의 Bearer 토큰과 최신 `review_id`를 사용합니다.
+
+| 경로 | 요청 | 응답 |
+|---|---|---|
+| `POST /api/reviews/{workspace_id}/decision-options` | `{ review_id, findings: [finding_key] }` | `{ items: [{ finding, options: [{ label, hint }] }] }` |
+| `POST /api/reviews/{workspace_id}/draft-edits` | `{ review_id, decisions: [{ finding, text }] }` | `{ edits: [{ document, finding, kind, line, before, after }], notes: [{ finding, text }] }` |
+
+수정안은 마지막으로 검증한 원문을 기준으로 생성합니다. `line`은 LF로 나눈 0부터 시작하는 줄 번호입니다. `insert`는 `before`에 담긴 기준 줄 앞에 삽입합니다. 두 요청 모두 검토 작업과 같은 호출 한도를 사용합니다. 수정안 생성 요청은 문서를 바꾸지 않습니다. 프론트가 체크된 수정만 원문에 적용하고, 적용한 문서를 재검토 API로 보냅니다.
+
 ## 오류 처리
 
 | HTTP 상태 | 프론트 동작 |

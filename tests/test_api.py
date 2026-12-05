@@ -84,6 +84,38 @@ class APITests(unittest.TestCase):
         for invalid in [[base, {**other, "id": "meeting"}], [base, {**other, "role": "base"}]]:
             self.assertEqual(self.client.post("/api/reviews", json={"documents": invalid}).status_code, 422)
 
+    def test_options_and_draft_use_latest_authenticated_review_and_validate_source(self):
+        incorrect = False
+
+        def generate(instructions, input_text, result_model):
+            request = json.loads(input_text)
+            self.assertEqual([doc["text"] for doc in request["documents"]], [MINUTES, CONFLICT])
+            key = request["findings"][0]["key"]
+            if result_model.__name__ == "OptionsResult":
+                return {"items": [{"finding": key, "options": [{"label": "선택으로 결정", "hint": "기획안 수정"}]}]}
+            self.assertEqual(request["decisions"], [{"finding": key, "text": "선택으로 결정"}])
+            return {"edits": [{"document": "plan", "finding": key, "kind": "replace", "line": 0,
+                               "before": MINUTES if incorrect else CONFLICT, "after": FIXED}], "notes": []}
+
+        result = self.create()
+        self.client = TestClient(create_app(self.tmp.name, reviewer=answer, generate=generate))
+        api = f"/api/reviews/{result['workspace_id']}"
+        headers = {"Authorization": "Bearer " + result["access_token"]}
+        key = result["findings"][0]["key"]
+        options = {"review_id": result["review_id"], "findings": [key]}
+        draft = {"review_id": result["review_id"], "decisions": [{"finding": key, "text": "선택으로 결정"}]}
+        self.assertEqual(self.client.post(api + "/draft-edits", json=draft).status_code, 404)
+        reply = self.client.post(api + "/decision-options", headers=headers, json=options)
+        self.assertEqual(reply.status_code, 200, reply.text)
+        self.assertEqual(reply.json()["items"][0]["options"][0]["label"], "선택으로 결정")
+        draft_reply = self.client.post(api + "/draft-edits", headers=headers, json=draft)
+        self.assertEqual(draft_reply.status_code, 200, draft_reply.text)
+        self.assertEqual(draft_reply.json()["edits"][0]["after"], FIXED)
+        incorrect = True
+        self.assertEqual(self.client.post(api + "/draft-edits", headers=headers, json=draft).status_code, 502)
+        self.assertEqual(self.client.post(api + "/recheck", headers=headers, json={"plan": FIXED}).status_code, 200)
+        self.assertEqual(self.client.post(api + "/draft-edits", headers=headers, json=draft).status_code, 409)
+
     def test_workspace_isolation_and_authorization(self):
         first, second = self.create(), self.create()
         response = self.client.post(f"/api/reviews/{first['workspace_id']}/recheck", json={"plan": FIXED},

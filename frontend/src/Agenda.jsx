@@ -1,16 +1,16 @@
 import { useState } from 'react'
 import { agendaText, downloadText } from './agenda.js'
 
-export function AgendaPreview({ items, onOpen }) {
+export function AgendaPreview({ items, disabled, onOpen }) {
   return <aside className="card agenda-preview" aria-label="다음 회의 안건 미리보기">
     <div className="row between"><h3>다음 회의 안건</h3><span className="chip">{items.length}개</span></div>
     {items.length ? <ol>{items.map(item => <li key={item.key}>{item.question}</li>)}</ol>
       : <p className="muted">검토 결과에서 다음 회의에 다룰 안건을 담아 주세요.</p>}
-    <button className="primary" type="button" disabled={!items.length} onClick={onOpen}>안건 정리하기 →</button>
+    <button className="primary" type="button" disabled={disabled || !items.length} onClick={onOpen}>안건 정리하기 →</button>
   </aside>
 }
 
-export function Agenda({ items, onChange, onBack, onDecide }) {
+export function Agenda({ items, onChange, onBack, onDecide, needsReview }) {
   const [format, setFormat] = useState('text')
   const [message, setMessage] = useState('')
   const ready = items.length > 0 && items.every(item => item.question.trim())
@@ -61,6 +61,7 @@ export function Agenda({ items, onChange, onBack, onDecide }) {
         <pre>{agendaText(items, format)}</pre>
         <button type="button" disabled={!ready} onClick={copy}>복사하기</button>
         <button type="button" disabled={!ready} onClick={() => downloadText('다음회의안건.md', agendaText(items, 'md'))}>.md 받기</button>
+        {needsReview && <p className="muted">문서가 바뀌었어요. 다시 검토하면 결정 입력을 이어갈 수 있어요.</p>}
         {onDecide && <button className="primary" type="button" disabled={!ready} onClick={onDecide}>결정 입력하기 →</button>}
         <p role="status" className="muted">{message}</p>
       </aside>
