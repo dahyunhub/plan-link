@@ -1,18 +1,27 @@
 import { useState } from 'react'
 import { agendaText, downloadText } from './agenda.js'
+import { AgendaItem } from './components/AgendaItem.jsx'
+import { Button } from './components/Button.jsx'
+import { ScreenHead } from './components/ScreenHead.jsx'
 
-export function AgendaPreview({ items, disabled, onOpen }) {
+export function AgendaPreview({ items, documents, disabled, onOpen, onRemove }) {
   return <aside className="card agenda-preview" aria-label="다음 회의 안건 미리보기">
-    <div className="row between"><h3>다음 회의 안건</h3><span className="chip">{items.length}개</span></div>
-    {items.length ? <ol>{items.map(item => <li key={item.key}>{item.question}</li>)}</ol>
-      : <p className="muted">검토 결과에서 다음 회의에 다룰 안건을 담아 주세요.</p>}
-    <button className="primary" type="button" disabled={disabled || !items.length} onClick={onOpen}>안건 정리하기 →</button>
+    <div className="row between"><h2 className="aside-title">다음 회의 안건</h2><span className="count-chip">{items.length}개</span></div>
+    {items.length
+      ? <ol className="agenda-compact-list">{items.map((item, index) => <li key={item.key}>
+          <AgendaItem variant="compact" item={item} num={index + 1} documents={documents}
+            onRemove={disabled ? undefined : () => onRemove(item)} />
+        </li>)}</ol>
+      : <p className="muted">카드에서 ‘회의 안건에 담기’를 누르면 여기에 차례로 쌓여요.</p>}
+    <Button variant="primary" size="lg" full iconAfter="arrowRight" disabled={disabled || !items.length} onClick={onOpen}>안건 정리하기</Button>
+    <span className="muted center">다음 화면에서 문구를 다듬고 복사해요.</span>
   </aside>
 }
 
-export function Agenda({ items, onChange, onBack, onDecide, needsReview }) {
+export function Agenda({ items, documents, onChange, onBack, onDecide, needsReview }) {
   const [format, setFormat] = useState('text')
   const [message, setMessage] = useState('')
+  const [expanded, setExpanded] = useState({})
   const ready = items.length > 0 && items.every(item => item.question.trim())
 
   function move(index, offset) {
@@ -20,6 +29,10 @@ export function Agenda({ items, onChange, onBack, onDecide, needsReview }) {
     const [item] = ordered.splice(index, 1)
     ordered.splice(index + offset, 0, item)
     onChange(ordered)
+  }
+
+  function update(key, question) {
+    onChange(items.map(entry => entry.key === key ? { ...entry, question } : entry))
   }
 
   async function copy() {
@@ -32,37 +45,51 @@ export function Agenda({ items, onChange, onBack, onDecide, needsReview }) {
   }
 
   return <section className="hero">
-    <button className="quiet" type="button" onClick={onBack}>← 검토 결과로 돌아가기</button>
+    <ScreenHead step={2} backLabel="검토 결과로 돌아가기" onBack={onBack} />
     <h1>다음 회의 안건</h1>
-    <p>회의에서 확인할 문구를 다듬고 순서를 정하세요.</p>
+    <p>{items.length
+      ? `고른 안건 ${items.length}개예요. 순서와 문구를 다듬은 뒤 복사해서 회의 문서에 붙여넣으세요.`
+      : '아직 고른 안건이 없어요.'}</p>
     <div className="result-layout">
       <div className="stack">
-        {items.map((item, index) => <article className="card stack" key={item.key}>
-          <h2>{item.title}</h2>
-          <label htmlFor={`agenda-${item.key}`}>안건 문구</label>
-          <textarea className="agenda-input" id={`agenda-${item.key}`} value={item.question} maxLength={2000}
-            onChange={event => onChange(items.map(entry => entry.key === item.key
-              ? { ...entry, question: event.target.value } : entry))} />
-          <div className="row">
-            <button type="button" disabled={index === 0} onClick={() => move(index, -1)}>위로</button>
-            <button type="button" disabled={index === items.length - 1} onClick={() => move(index, 1)}>아래로</button>
-            <button type="button" onClick={() => onChange(items.filter(entry => entry.key !== item.key))}>빼기</button>
+        {!items.length && <div className="card empty-card">
+          <p>담은 안건이 없어요. 검토 결과에서 회의에 올릴 안건을 골라주세요.</p>
+          <div><Button variant="outline" onClick={onBack}>검토 결과에서 고르기</Button></div>
+        </div>}
+        {!!items.length && <ol className="agenda-full-list">
+          {items.map((item, index) => <li key={item.key}>
+            <AgendaItem item={item} num={index + 1} documents={documents} expanded={!!expanded[item.key]}
+              isFirst={index === 0} isLast={index === items.length - 1}
+              onEdit={question => update(item.key, question)}
+              onReset={() => update(item.key, item.action)}
+              onToggleEvidence={() => setExpanded(previous => ({ ...previous, [item.key]: !previous[item.key] }))}
+              onMoveUp={() => move(index, -1)} onMoveDown={() => move(index, 1)}
+              onRemove={() => onChange(items.filter(entry => entry.key !== item.key))} />
+          </li>)}
+        </ol>}
+        {!!items.length && <div className="cta-card">
+          <div>
+            <h2>회의가 끝났나요?</h2>
+            <p>안건마다 정한 내용을 입력하면, 결정에 맞춰 문서별 수정안을 만들어 드려요.</p>
+            {needsReview && <p className="muted">문서가 바뀌었어요. 다시 검토하면 결정 입력을 이어갈 수 있어요.</p>}
           </div>
-        </article>)}
-        {!items.length && <p className="card">담은 안건이 없어요. 검토 결과에서 안건을 골라 주세요.</p>}
+          {onDecide && <Button variant="primary" size="lg" iconAfter="arrowRight" disabled={!ready} onClick={onDecide}>결정 입력하기</Button>}
+        </div>}
       </div>
-      <aside className="card agenda-preview">
-        <h3>안건 내보내기</h3>
-        <label className="row">복사 형식
-          <select value={format} onChange={event => setFormat(event.target.value)}>
-            <option value="text">텍스트</option><option value="md">Markdown</option>
-          </select>
-        </label>
+      <aside className="card agenda-preview" aria-label="복사하기">
+        <div className="row between">
+          <h2 className="aside-title">복사될 내용</h2>
+          <div className="segmented" role="group" aria-label="복사 형식">
+            {[['text', '텍스트'], ['md', 'Markdown']].map(([value, label]) => <button key={value} type="button"
+              aria-pressed={format === value} onClick={() => setFormat(value)}>{label}</button>)}
+          </div>
+        </div>
         <pre>{agendaText(items, format)}</pre>
-        <button type="button" disabled={!ready} onClick={copy}>복사하기</button>
-        <button type="button" disabled={!ready} onClick={() => downloadText('다음회의안건.md', agendaText(items, 'md'))}>.md 받기</button>
-        {needsReview && <p className="muted">문서가 바뀌었어요. 다시 검토하면 결정 입력을 이어갈 수 있어요.</p>}
-        {onDecide && <button className="primary" type="button" disabled={!ready} onClick={onDecide}>결정 입력하기 →</button>}
+        <Button variant="primary" size="lg" full icon="copy" disabled={!ready} onClick={copy}>
+          {format === 'md' ? 'Markdown으로 복사' : '텍스트로 복사'}
+        </Button>
+        <Button variant="secondary" full icon="doc" disabled={!ready}
+          onClick={() => downloadText('다음회의안건.md', agendaText(items, 'md'))}>안건 파일로 받기 (.md)</Button>
         <p role="status" className="muted">{message}</p>
       </aside>
     </div>

@@ -5,51 +5,19 @@ import { Apply, Decide, Done } from './DecisionFlow.jsx'
 import { applyEdits, decisionRecord, normalizeText } from './draft.js'
 import { accept, fileTitle, readDocument } from './documentFile.js'
 import { request, review } from './api.js'
+import { AppHeader } from './components/AppHeader.jsx'
+import { Button } from './components/Button.jsx'
+import { ScreenHead } from './components/ScreenHead.jsx'
+import { TypeChip, findingType, typeLabels } from './components/TypeChip.jsx'
+import { FindingCard } from './components/FindingCard.jsx'
+import { StatusPanel } from './components/StatusPanel.jsx'
+import { Icon } from './components/Icon.jsx'
 
 function initialDocuments() {
   return [
     { id: 'minutes', role: 'base', name: '지난 회의록', text: '' },
     { id: 'plan', role: 'target', name: '최신 기획안', text: '' },
   ]
-}
-
-const steps = [
-  ['review', '검토'], ['agenda', '안건 정리'], ['decide', '결정 입력'],
-  ['apply', '수정안 확인'], ['done', '마무리'],
-]
-
-function Stepper({ screen }) {
-  const current = steps.findIndex(([id]) => id === screen)
-  return <ol className="stepper" aria-label="진행 단계">
-    {steps.map(([id, label], index) => <li key={id} aria-current={id === screen ? 'step' : undefined}>
-      <span>{index < current ? '✓' : index + 1}</span>{label}
-    </li>)}
-  </ol>
-}
-
-const kindLabels = {
-  conflict: '불일치',
-  possible_conflict: '충돌 가능성',
-  missing: '반영 누락',
-  unreflected: '승인 미반영',
-  needs_definition: '추가 확인 필요',
-}
-
-export function FindingCard({ finding, documents, children }) {
-  return <article className="card finding">
-    <span className="chip">{kindLabels[finding.kind] ?? finding.kind}</span>
-    <h3>{finding.title}</h3>
-    <p>{finding.detail}</p>
-    <div className="evidence">
-      <h4>원문 근거</h4>
-      {finding.evidence.map(({ document, version, quote }, index) => <blockquote key={index}>
-        <cite>{documents.find(doc => doc.id === document)?.name ?? document} · v{version}</cite>
-        <p>{quote}</p>
-      </blockquote>)}
-    </div>
-    <p className="question">{finding.action}</p>
-    {children}
-  </article>
 }
 
 export default function App() {
@@ -68,6 +36,7 @@ export default function App() {
   const [reading, setReading] = useState({})
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+  const [reviewFailed, setReviewFailed] = useState(false)
   const resultsHeading = useRef(null)
   const pending = useRef(false)
   const multiFileInput = useRef(null)
@@ -79,7 +48,7 @@ export default function App() {
     runReview(documents)
   }
 
-  async function runReview(input, record) {
+  async function runReview(input, record, extra = {}) {
     if (pending.current || attaching) return
     setError('')
     const submitted = input.map(doc => ({ ...doc, name: doc.name.trim(), text: normalizeText(doc.text) }))
@@ -88,6 +57,7 @@ export default function App() {
       return
     }
     pending.current = true
+    setReviewFailed(false)
     setBusy('검토 중')
     try {
       const response = await review(submitted, session)
@@ -106,6 +76,8 @@ export default function App() {
           result: response,
           record,
           files: submitted.filter((doc, index) => doc.text !== reviewedDocs[index]?.text),
+          documents: submitted,
+          ...extra,
         })
         go('done')
       } else {
@@ -113,6 +85,7 @@ export default function App() {
       }
     } catch (err) {
       setError(err.message)
+      if (!record) setReviewFailed(true)
     } finally {
       pending.current = false
       setBusy('')
@@ -197,6 +170,7 @@ export default function App() {
 
   function go(next) {
     setError('')
+    setReviewFailed(false)
     setScreen(next)
     window.scrollTo(0, 0)
   }
@@ -260,7 +234,10 @@ export default function App() {
 
   function applyAndRecheck(edits) {
     try {
-      runReview(applyEdits(reviewedDocs, edits), decisionRecord(agenda, decisions))
+      const counts = {}
+      for (const edit of edits) counts[edit.document] = (counts[edit.document] ?? 0) + 1
+      const skipped = result.findings.filter(finding => !agenda.some(item => item.key === finding.key))
+      runReview(applyEdits(reviewedDocs, edits), decisionRecord(agenda, decisions), { counts, skipped })
     } catch (err) {
       setError(err.message)
     }
@@ -270,32 +247,41 @@ export default function App() {
   const issues = result?.issues ?? []
   const resolved = issues.filter(issue => issue.status === 'resolved')
   const recheck = issues.filter(issue => issue.needs_recheck)
+  const findingCount = result?.findings.length ?? 0
+  const rechecked = resolved.length > 0 || !!summary?.files?.length
+  const resultTitle = rechecked
+    ? (findingCount ? `남아 있는 안건 ${findingCount}개` : '남아 있는 안건이 없어요')
+    : `확인할 안건 ${findingCount}개`
+  const typeCounts = Object.keys(typeLabels).map(type => [type,
+    (result?.findings ?? []).filter(finding => findingType(finding, reviewedDocs) === type).length]).filter(([, count]) => count)
 
   return <>
-    <header><div className="header-inner"><img src={`${import.meta.env.BASE_URL}logo-wordmark.png`} alt="기획이음" /></div></header>
+    <AppHeader />
     <main>
-      <Stepper screen={screen} />
-      {screen === 'agenda' && <Agenda items={agenda} onChange={setAgenda} onBack={() => go('review')}
+      {screen === 'agenda' && <Agenda items={agenda} documents={reviewedDocs} onChange={setAgenda} onBack={() => go('review')}
         onDecide={dirty ? undefined : () => go('decide')} needsReview={dirty} />}
-      {screen === 'decide' && <Decide agenda={agenda} decisions={decisions} options={options} busy={busy} error={error}
+      {screen === 'decide' && <Decide agenda={agenda} documents={reviewedDocs} decisions={decisions} options={options} busy={busy} error={error}
         onChoose={(key, value) => setDecisions(previous => ({ ...previous, [key]: value }))}
         onOptions={generateOptions} onDraft={generateDraft} onBack={() => go('agenda')} />}
-      {screen === 'apply' && <Apply agenda={agenda} documents={reviewedDocs} draft={draft} accepted={accepted}
+      {screen === 'apply' && <Apply agenda={agenda} documents={reviewedDocs} decisions={decisions} draft={draft} accepted={accepted}
         busy={busy} error={error} onBack={() => go('decide')} onRetry={generateDraft} onApply={applyAndRecheck}
         onAccept={(index, value) => setAccepted(previous => previous.map((item, current) => current === index ? value : item))}
         onFinish={() => {
-          setSummary({ result, files: [], record: decisionRecord(agenda, decisions) })
+          setSummary({ result, files: [], documents: reviewedDocs, record: decisionRecord(agenda, decisions),
+            skipped: result.findings.filter(finding => !agenda.some(item => item.key === finding.key)) })
           go('done')
         }} />}
-      {screen === 'done' && <Done summary={summary} onBack={() => go('review')}
+      {screen === 'done' && <Done summary={summary} documents={summary.documents ?? reviewedDocs} onBack={() => go('review')}
         onNew={() => reset()} onReuse={() => reset(true)} />}
       {screen === 'review' && <>
       <section className="hero">
+        <ScreenHead step={1} />
         <h1>지난 회의의 결정이 기획안에 반영됐는지 확인하세요.</h1>
-        <p>회의록과 기획안을 붙여넣거나 파일로 올리면, 서로 다르게 적힌 부분을 원문 근거와 함께 찾아요.</p>
-        {!session && <button className="soft" type="button" disabled={!!busy || attaching} onClick={loadExamples}>
+        <p>회의록과 기획안을 붙여넣거나 파일로 올리면, 서로 다르게 적힌 부분을 원문 근거와 함께 찾아 다음 회의 안건으로 정리해요. 여러 사람이 쓴 명세를 함께 넣으면 문서끼리 어긋난 부분도 찾아요.</p>
+        {!session && <Button variant="soft" icon="doc" disabled={!!busy || attaching}
+          loading={busy === '예시 불러오는 중'} onClick={loadExamples}>
           회의록과 기획안 예시 불러오기
-        </button>}
+        </Button>}
       </section>
       <form onSubmit={run}>
         <div className="docs">
@@ -318,8 +304,9 @@ export default function App() {
           }}>
           <div><strong>검토할 문서 추가</strong><p className="muted">기획안과 명세를 최대 4개까지 검토할 수 있어요.</p></div>
           <div className="row">
-            <button type="button" disabled={!!busy || attaching} onClick={addDocument}>+ 입력칸 추가</button>
-            <button type="button" disabled={!!busy || attaching} onClick={() => multiFileInput.current.click()}>파일 여러 개 첨부</button>
+            <Button variant="outline" icon="plus" disabled={!!busy || attaching} onClick={addDocument}>입력칸 추가</Button>
+            <Button variant="secondary" icon="attach" disabled={!!busy || attaching}
+              loading={busy === '파일 읽는 중'} onClick={() => multiFileInput.current.click()}>파일 여러 개 첨부</Button>
             <input type="file" ref={multiFileInput} multiple hidden accept={accept} onChange={event => {
               attachDocuments(event.target.files)
               event.target.value = ''
@@ -327,28 +314,46 @@ export default function App() {
           </div>
         </section>}
         <div className="actions">
-          {session && <button type="button" disabled={!!busy || attaching} onClick={() => reset()}>새 검토</button>}
-          <button className="primary" disabled={!!busy || attaching || documents.some(doc => !doc.text.trim() || !doc.name.trim())}>
+          {session && <Button variant="secondary" size="lg" icon="plus" disabled={!!busy || attaching} onClick={() => reset()}>새 검토</Button>}
+          <Button variant="primary" size="lg" type="submit" loading={busy === '검토 중'}
+            disabled={!!busy || attaching || documents.some(doc => !doc.text.trim() || !doc.name.trim())}>
             {session ? '수정본 검토하기' : '검토하기'}
-          </button>
+          </Button>
         </div>
-        {busy && <p className="card" role="status">{busy}이에요. 잠시 기다려 주세요.</p>}
-        {error && <p className="card error" role="alert">{error}</p>}
+        {busy === '검토 중' && <StatusPanel kind="loading" docCount={documents.length} />}
+        {busy && busy !== '검토 중' && <p className="card" role="status">{busy}이에요. 잠시 기다려 주세요.</p>}
+        {reviewFailed && !busy && <StatusPanel kind="error" detail={error} onRetry={() => runReview(documents)} />}
+        {error && !reviewFailed && <p className="card error" role="alert">{error}</p>}
       </form>
       {result && <section className="results" aria-labelledby="review-results">
-        <h2 id="review-results" ref={resultsHeading} tabIndex={-1}>검토 결과</h2>
+        <div className="results-head">
+          <div className="results-title">
+            <h2 id="review-results" ref={resultsHeading} tabIndex={-1}>{resultTitle}</h2>
+            <span>{`회의록 1개와 검토할 문서 ${reviewedDocs.length - 1}개를 비교했어요`}</span>
+          </div>
+          {!!typeCounts.length && <div className="row">
+            {typeCounts.map(([type, count]) => <TypeChip key={type} type={type} count={count} />)}
+          </div>}
+        </div>
         {result.coverage === 'partial' && <p className="notice">일부 문서만 검토했어요. 전체 반영 여부는 아직 확인할 수 없어요.</p>}
         {!!result.limitations.length && <ul>{result.limitations.map((message, index) => <li key={index}>{message}</li>)}</ul>}
-        {documents.length > 2 && <div className="row" aria-label="문서별 보기" role="group">
-          {[{ id: '', name: '전체 문서' }, ...documents].map(doc => <button key={doc.id} type="button"
-            className={filter === doc.id ? 'soft' : ''} aria-pressed={filter === doc.id}
-            onClick={() => setFilter(doc.id)}>{doc.name}</button>)}
+        {reviewedDocs.length > 2 && !!result.findings.length && <div className="filter-row" aria-label="문서별 보기" role="group">
+          <span className="filter-label">문서별 보기</span>
+          {[{ id: '', name: '전체' }, ...reviewedDocs].map(doc => {
+            const count = doc.id ? result.findings.filter(item => item.evidence.some(ref => ref.document === doc.id)).length : result.findings.length
+            return <button key={doc.id} type="button" className="filter-pill" aria-pressed={filter === doc.id}
+              onClick={() => setFilter(doc.id)}>{doc.name} <span>{count}</span></button>
+          })}
         </div>}
         <div className="result-layout">
         <div className="stack">
-        {!!resolved.length && <div className="notice">
-          <h3>해결된 안건 {resolved.length}개</h3>
-          <ul>{resolved.map(issue => <li key={issue.id}>{issue.title}</li>)}</ul>
+        {!!resolved.length && <div className="resolved-box">
+          <span className="resolved-title">해결된 안건 {resolved.length}개</span>
+          {resolved.map(issue => <div className="resolved-row" key={issue.id}>
+            <Icon name="check" size={16} />
+            <span>{issue.title}</span>
+            <span className="resolved-tag">문서에 반영됨</span>
+          </div>)}
         </div>}
         {!!recheck.length && <div className="notice">
           <h3>다시 확인할 안건 {recheck.length}개</h3>
@@ -356,17 +361,27 @@ export default function App() {
         </div>}
         {result.findings.filter(finding => !filter || finding.evidence.some(ref => ref.document === filter)).map(finding => {
           const selected = agenda.some(item => item.key === finding.key)
-          return <FindingCard key={finding.key} finding={finding} documents={documents}>
-            <button className={selected ? 'soft' : ''} type="button" aria-pressed={selected} disabled={!!busy}
-              onClick={() => toggle(finding)}>{selected ? '회의 안건에서 빼기' : '회의 안건에 담기'}</button>
-          </FindingCard>
+          return <FindingCard key={finding.key} finding={finding} documents={reviewedDocs} selected={selected}
+            disabled={!!busy} onToggle={() => toggle(finding)} />
         })}
         {filter && result.findings.length > 0 && !result.findings.some(item => item.evidence.some(ref => ref.document === filter)) && <p className="card">이 문서를 근거로 한 안건이 없어요.</p>}
-        {!result.findings.length && <p className="card">이번 검토에서 새로 확인된 안건이 없어요.</p>}
+        {!result.findings.length && !!resolved.length && <div className="all-resolved">지난 회의의 결정이 모든 문서에 반영됐고, 문서끼리 어긋난 부분도 없어요.</div>}
+        {!result.findings.length && !resolved.length && <StatusPanel kind="empty" scopeRows={reviewedDocs.map(doc => ({
+          label: `${doc.role === 'base' ? '기준' : '검토'} · ${doc.name}`,
+          lines: doc.text.split('\n').filter(line => line.trim()).length,
+        }))} />}
         </div>
-        <AgendaPreview items={agenda} disabled={!!busy || attaching} onOpen={() => go('agenda')} />
+        <AgendaPreview items={agenda} documents={reviewedDocs} disabled={!!busy || attaching}
+          onOpen={() => go('agenda')} onRemove={toggle} />
         </div>
       </section>}
+      {result && <div className="bottom-bar">
+        <div className="bottom-bar-inner">
+          <span>다음 회의 안건 <strong>{agenda.length}</strong>개</span>
+          <Button variant="primary" iconAfter="arrowRight" disabled={!!busy || attaching || !agenda.length}
+            onClick={() => go('agenda')}>안건 정리하기</Button>
+        </div>
+      </div>}
       </>}
     </main>
   </>
